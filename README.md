@@ -4,7 +4,7 @@ A [pi](https://pi.dev) extension for TODO lists, subagents, and user questions.
 
 Agents write TODO lists as plain Markdown files with their normal file tools.
 There are no task tools or database.
-The `delegate` tool starts subagents as separate `pi` processes.
+The `subagent` tool starts subagents as separate `pi` processes.
 Each subagent sends its questions to its parent agent.
 The parent answers the question or asks the user.
 
@@ -79,10 +79,10 @@ They report their results in their last message.
 
 ## Subagents
 
-Use `delegate` to start any type of subagent:
+Use `subagent` to start any type of subagent:
 
 ```ts
-delegate({
+subagent({
   type: "scout",
   goal: "Find the authentication entry points. Don't change files.",
 })
@@ -146,7 +146,7 @@ That agent type uses the parent's model until you fix the configuration.
 A child without a valid pinned model uses the parent's current model at launch, including its provider.
 A child without a `thinking` setting uses the parent's current thinking level.
 
-The delegate result and every report state the child's launch model and thinking level, for example `on deepseek/deepseek-flash at thinking level low`.
+The `subagent` result and every report state the child's launch model and thinking level, for example `on deepseek/deepseek-flash at thinking level low`.
 A child that starts with a fresh context also receives this information in its first prompt.
 Neither agent needs to inspect the environment to identify the model or detect a fallback.
 A forked child inherits the parent's prompt and model, so its first prompt does not include this additional line.
@@ -156,9 +156,9 @@ If the template does not contain `{goal}`, the extension appends the goal after 
 
 ### Launch controls
 
-To share one design conversation, first delegate to `design-advisor` and read its report. Pass its UUID as `advisor` when starting a non-forked `worker` or `worker-sol`. That worker can call `consultAdvisor({ question })` and receives the answer as its tool result. This works with `subagents: none` and `extensions: []`. The worker cannot list, steer or close the advisor. The lead keeps ownership. If the advisor is busy, the question is not sent; retry once the current exchange finishes. An idle advisor needs its saved transcript and a free child slot to answer.
+To share one design conversation, first start a `design-advisor` with `subagent` and read its report. Pass its UUID as `advisor` when starting a non-forked `worker` or `worker-sol`. That worker can call `consultAdvisor({ question })` and receives the answer as its tool result. This works with `subagents: none` and `extensions: []`. The worker cannot list, steer or close the advisor. The lead keeps ownership. If the advisor is busy, the question is not sent; retry once the current exchange finishes. An idle advisor needs its saved transcript and a free child slot to answer.
 
-`delegate` has three optional run controls.
+`subagent` has three optional run controls.
 Each uses the agent type's default value unless the call overrides it:
 
 - `background: false` waits for the child and returns its report as the tool result.

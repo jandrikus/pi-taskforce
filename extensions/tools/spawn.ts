@@ -28,14 +28,14 @@ export function registerSpawnTools(
 		`${definition.name}: ${(definition.promptSnippet ?? definition.label).replace(/\s+/g, " ")}`,
 	);
 	pi.registerTool({
-		name: "delegate",
-		label: "Delegate",
+		name: "subagent",
+		label: "Subagent",
 		description:
-			"Delegate a complete, self-contained goal to a separate subagent. Type selects its model, tools, " +
+			"Start a subagent with a complete, self-contained goal. Type selects its model, tools, " +
 			"instructions and defaults. Unless forked, it knows only what the goal tells it. Its final message " +
 			"is its report.\n\n" +
 			`Available types: ${types.length > 0 ? types.join("; ") : "none"}.`,
-		promptSnippet: available.length > 0 ? "Delegate a self-contained goal to a typed subagent" : undefined,
+		promptSnippet: available.length > 0 ? "Start a typed subagent with a self-contained goal" : undefined,
 		parameters: Type.Object({
 			type: Type.Optional(Type.String({ default: "general", description: "Agent type. Default general" })),
 			advisor: Type.Optional(Type.String({ minLength: 1, description: "Grant this non-forked worker consultation with your direct design-advisor child, by uuid" })),
@@ -56,7 +56,7 @@ export function registerSpawnTools(
 				return refuse(`Unknown or disabled agent type \`${type}\`. Available types: ${[...tf.catalog.byName.keys()].join(", ") || "none"}.`);
 			}
 			if (typeof params.goal !== "string" || params.goal.trim().length === 0) {
-				return refuse("delegate needs a non-empty goal describing the complete task.");
+				return refuse("subagent needs a non-empty goal describing the complete task.");
 			}
 			const problem = delegationProblem(definition);
 			if (problem) return refuse(problem);

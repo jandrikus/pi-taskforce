@@ -105,7 +105,7 @@ describe("goal-based delegation through a child process", () => {
 					"Investigate: Find authentication. Don't change files.",
 			);
 			const tools = inspected.args[inspected.args.indexOf("--tools") + 1]!.split(",");
-			expect(tools).toContain("delegate");
+			expect(tools).toContain("subagent");
 			expect(tools).toContain("ask");
 			expect(tools).not.toContain("writeTasks");
 			expect(tools).toContain("read");

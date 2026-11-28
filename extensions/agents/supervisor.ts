@@ -577,7 +577,7 @@ export class Supervisor {
 
 	/**
 	 * §8. When an agent declares a `tools` allowlist, the extension's own tools
-	 * are added back to it: leaving them out strips a child of `ask` and `delegate`.
+	 * are added back to it: leaving them out strips a child of `ask` and `subagent`.
 	 */
 	private toolAllowlist(definition: AgentDefinition, consult = false): string[] | null {
 		if (definition.tools.length === 0) return null;
@@ -586,7 +586,7 @@ export class Supervisor {
 			"listSubagents",
 			"messageSubagent",
 			"closeSubagent",
-			"delegate",
+			"subagent",
 			"ask",
 			"answer_subagent",
 		];

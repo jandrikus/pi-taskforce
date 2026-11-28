@@ -41,7 +41,7 @@ export function describeLaunch(
 
 export const ORCHESTRATION_BLOCK = `## Subagents
 
-Use delegate to start a subagent with its own context. Give it a goal and optionally a type; the default
+Use the subagent tool to start a subagent with its own context. Give it a goal and optionally a type; the default
 type is general. Its final message comes back to you as its report.
 
 When to delegate is set by your rules and by any workflow the user started. Without such guidance, work
@@ -59,7 +59,7 @@ seen this conversation:
 Background children run at the same time in the same filesystem. Two that write the same checkout, build
 output, ports or fixtures collide; give each its own files, or its own git worktree, or run them in turn.
 
-Delegation takes three optional controls; omitted controls use the selected type's defaults:
+The subagent tool takes three optional controls; omitted controls use the selected type's defaults:
 - \`background\`: false waits for the report. true returns at once and the report arrives later as a
   message; meanwhile you can keep working, start others, or end your turn. A report never cuts into a
   turn: it waits until your turn ends, so do not poll or sleep for it.

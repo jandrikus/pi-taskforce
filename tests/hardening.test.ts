@@ -394,12 +394,12 @@ describe("§8 what a child is started with", () => {
 		const seen = await launch({ fork: true, argv: [...pi, "-t", "read,grep,ask", "-xt", "bash"], tools: "read" });
 		expect(flag(seen.args, "--tools")).toBe("read,grep,ask");
 		expect(flag(seen.args, "--exclude-tools")).toBe("bash");
-		expect(JSON.parse(seen.tools!)).toEqual(["read", "listSubagents", "messageSubagent", "closeSubagent", "delegate", "ask", "answer_subagent"]);
+		expect(JSON.parse(seen.tools!)).toEqual(["read", "listSubagents", "messageSubagent", "closeSubagent", "subagent", "ask", "answer_subagent"]);
 	});
 
 	it("narrows a non-forked child of a restricted fork to what the fork may use", async () => {
-		const seen = await launch({ fork: false, argv: [...pi], tools: "read, bash", env: { [ENV.tools]: "[\"read\",\"delegate\"]" } });
-		expect(flag(seen.args, "--tools")!.split(",")).toEqual(["read", "delegate"]);
+		const seen = await launch({ fork: false, argv: [...pi], tools: "read, bash", env: { [ENV.tools]: "[\"read\",\"subagent\"]" } });
+		expect(flag(seen.args, "--tools")!.split(",")).toEqual(["read", "subagent"]);
 		expect(seen.tools).toBeNull();
 		expect(seen.forkPath).toBeNull();
 	});
@@ -407,7 +407,7 @@ describe("§8 what a child is started with", () => {
 	it("gives a non-forked child none of pi's tools when its parent has none", async () => {
 		const seen = await launch({ fork: false, argv: [...pi, "--no-builtin-tools"], tools: "read, bash" });
 		expect(flag(seen.args, "--tools")!.split(",")).not.toContain("read");
-		expect(flag(seen.args, "--tools")!.split(",")).toContain("delegate");
+		expect(flag(seen.args, "--tools")!.split(",")).toContain("subagent");
 		expect(seen.args).toContain("--no-builtin-tools");
 	});
 });

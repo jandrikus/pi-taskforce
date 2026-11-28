@@ -329,7 +329,7 @@ export function delegationProblem(definition: AgentDefinition): string | null {
 	if (legacy.length === 0 && placeholders.length === 0) return null;
 	const incompatible = [...new Set([...legacy.map((parameter) => parameter.name), ...placeholders])];
 	return (
-		`Agent type \`${definition.name}\` in ${definition.path} needs migration for delegate: ` +
+		`Agent type \`${definition.name}\` in ${definition.path} needs migration for subagent: ` +
 		`only \`goal\` is accepted, but its parameters or taskTemplate use ${incompatible.join(", ")}. ` +
 		"Move those instructions into identity or appendSystemPrompt, remove the old parameters, and " +
 		"rewrite taskTemplate to use {goal}. Its existing child transcripts can still be resumed."
@@ -347,7 +347,7 @@ export function renderGoal(definition: AgentDefinition, goal: string): string {
 }
 
 /**
- * Legacy renderer for calls recorded before delegate. Each `{param}` is replaced by
+ * Legacy renderer for calls recorded before the goal-based tool. Each `{param}` is replaced by
  * its value, a supplied parameter with no placeholder is appended as
  * `Label: value`, and a line holding the placeholder of an omitted parameter is
  * dropped.

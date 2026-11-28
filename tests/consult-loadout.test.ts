@@ -21,7 +21,7 @@ it.each(["worker", "worker-sol"])('loads consultation without delegation or extr
 	const { errors, extensions } = loader.getExtensions();
 	expect(errors).toEqual([]);
 	const tools = extensions.flatMap(ext => [...ext.tools.values()].map(t => t.definition));
-	expect(tools.some(t => t.name === "delegate")).toBe(false);
+	expect(tools.some(t => t.name === "subagent")).toBe(false);
 	const consult = tools.find(t => t.name === "consultAdvisor")!;
 	const input = vi.fn(async () => "Use tabs");
 	const result = await consult.execute("c1", { question: "Which layout?" }, undefined, undefined, { mode: "rpc", ui: { input } } as never);

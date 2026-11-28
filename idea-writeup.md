@@ -57,7 +57,7 @@ Rationale sub-bullets carry no marker and assert nothing on their own.
 - (mechanic) `todos.enabled` switches the TODO prompt block, the watcher and the widget.
 - (mechanic) `todos.widget` is whether the widget is shown at session start.
 - (mechanic) `todos.dir` replaces the base directory of §4. Empty means the default. A leading `~` means the user's home.
-- (mechanic) `subagents.enabled` switches `delegate` and the child tools.
+- (mechanic) `subagents.enabled` switches `subagent` and the child tools.
 - (mechanic) `subagents.maxDepth` limits nesting, the root counting as one, so the default is the root plus two levels of children.
 - (mechanic) `subagents.maxRunning` is how many children one agent may have running at once, from 1 to 64. A child follows its root's value.
 - (mechanic) `subagents.silenceTimeoutMs` is how long a child may send nothing mid-run before it is stopped as stuck. It is floored at ten seconds.
@@ -153,7 +153,7 @@ Rationale sub-bullets carry no marker and assert nothing on their own.
 
 The fields:
 
-- (mechanic) `promptSnippet` is the one-line type description shown in `delegate`.
+- (mechanic) `promptSnippet` is the one-line type description shown in `subagent`.
 - (mechanic) `promptGuidelines` are that agent's own rules.
 - (mechanic) `taskTemplate` is instruction text with a `{goal}` placeholder. Without the placeholder, the goal is appended.
 - (rule) A template or `parameters` block that still uses placeholders other than `{goal}` is refused for delegation with migration instructions.
@@ -175,7 +175,7 @@ The fields:
 
 ## 7. Spawning a subagent
 
-- (mechanic) One tool, `delegate({ type, goal, background, fork, thinking })`, starts every type.
+- (mechanic) One tool, `subagent({ type, goal, background, fork, thinking })`, starts every type.
 - (mechanic) Only `goal` is required, and `type` defaults to `general`.
 - (mechanic) Omitted controls use the type's defaults.
 - (mechanic) `background: false` blocks and returns the child's report as that call's result.
@@ -185,7 +185,7 @@ The fields:
 - (mechanic) `thinking` is one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 - (rule) A spawn past the depth limit is refused, with the caller's depth, the child's and the maximum.
 - (rule) A spawn of a type the caller's `subagents` field does not allow is refused, naming the allowed types.
-- (mechanic) An agent that may spawn nothing, or that sits at the maximum depth, is not given `delegate` at all, unless it is a forked child (§8).
+- (mechanic) An agent that may spawn nothing, or that sits at the maximum depth, is not given `subagent` at all, unless it is a forked child (§8).
 - (rule) A spawn while the caller already has `subagents.maxRunning` children running is refused, with the count, and the caller is told to wait for a report or close one. Restarting a child by messaging it counts the same way.
   - Rationale: depth bounds the tree's height, not its width, and a model in a loop can start processes and spend money faster than any watchdog notices.
 - (mechanic) The child's record is written before its process starts (§9).
@@ -210,7 +210,7 @@ The fields:
 - (mechanic) Once the parent prompt is built, its eligible skill file paths are passed explicitly with automatic skill discovery disabled. This applies to forks and resumes too, preserves filtered and extension-contributed skills, and does not activate explicit-only skills. Before prompt construction, normal Pi skill discovery applies.
 - (mechanic) Its instructions travel as an appended system prompt file, and `identity` is applied inside the child.
 - (mechanic) When an agent declares a `tools` allowlist, the extension's own tools are added back to it.
-  - Rationale: pi's tool filter covers extension tools too, and leaving them out strips the child of `ask` and `delegate`.
+  - Rationale: pi's tool filter covers extension tools too, and leaving them out strips the child of `ask` and `subagent`.
 - (mechanic) A forked child starts from the parent's session file with no prompt flags, and with the extension flags the parent's own process was started with.
   - Rationale: any flag that changes the system prompt or the tool roster costs the provider's prompt cache, which is what a fork exists to keep.
 - (mechanic) A forked child gets the parent's tool flags as they are, so its roster matches. The agent's own `tools`, intersected with any allowlist the parent itself enforces, travels in the environment, and the child blocks every other tool call with a message naming the allowed tools.
@@ -328,7 +328,7 @@ The fields:
   The parent can answer it with `answer_subagent`, ask the user itself with `ask`, or work until it knows.
 - (mechanic) The parent is given the question with a reference, the question ids and options, and an example call built from the real ids.
   - Rationale: a placeholder id in an example gets copied as the answer.
-- (mechanic) A question from a foreground child comes back as that `delegate` call's result.
+- (mechanic) A question from a foreground child comes back as that `subagent` call's result.
 - (mechanic) A question from a background child is delivered as a follow-up, like a report: it never cuts into a run, and starts a turn when the parent is idle.
 - (rule) `answer_subagent` refuses a reference nothing is waiting on and lists what is waiting.
 - (rule) It refuses a call with no answers, and one that leaves a required question unanswered.
@@ -357,7 +357,7 @@ The fields:
 ## 15. What the agent reads
 
 - (mechanic) The root agent's prompt carries the TODO block of §5 while TODO lists are on.
-- (mechanic) An agent that may spawn carries a subagents block: what `delegate` does, when delegation pays and when to keep work in one loop, the three controls, and how to follow up, steer and close.
+- (mechanic) An agent that may spawn carries a subagents block: what `subagent` does, when delegation pays and when to keep work in one loop, the three controls, and how to follow up, steer and close.
 - (mechanic) A subagent's prompt ends with a block naming its parent's uuid and saying its final message is its report, the only part of its work the parent reads.
 - (mechanic) An isolated agent at the maximum depth is told it does the work itself.
 - (mechanic) The block most likely to differ between two runs of the same agent is appended last, to keep the longest identical prefix for the cache.
