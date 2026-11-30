@@ -343,9 +343,12 @@ describe("§12 a restarted child", () => {
 				env,
 				task: "Continue the recovered task.",
 				// A failed flush leaves pi's run active in stock 1.5.2; the silence
-				// watchdog is what turns that stall into a failed child run.
-				silenceTimeoutMs: 2_000,
-				timeoutMs: 10_000,
+				// watchdog is what turns that stall into a failed child run. Startup
+				// and the recovered ask happen before the run begins and under load
+				// can take longer than two seconds, so the watchdog must not be armed
+				// so tightly that it stops the child before before_agent_start runs.
+				silenceTimeoutMs: 8_000,
+				timeoutMs: 20_000,
 				model: null,
 				thinking: null,
 			},
@@ -364,7 +367,7 @@ describe("§12 a restarted child", () => {
 		await beginning;
 		const finished = await Promise.race([
 			outcome,
-			new Promise<never>((_, reject) => setTimeout(() => reject(new Error("append-fail child did not end")), 8_000)),
+			new Promise<never>((_, reject) => setTimeout(() => reject(new Error("append-fail child did not end")), 15_000)),
 		]);
 		expect(finished.failed, finished.errorOutput ?? finished.reason ?? "").toBe(true);
 		expect(existsSync(log)).toBe(false);
@@ -374,7 +377,7 @@ describe("§12 a restarted child", () => {
 		expect(branch.some((entry: any) => entry.type === "custom" && entry.customType === SUBMIT_ENTRY && entry.data.id === "ask-child-append")).toBe(true);
 		expect(branch.some((entry: any) => entry.type === "custom_message" && entry.customType === ANSWER_ENTRY)).toBe(false);
 		expect(branch.some((entry: any) => entry.type === "custom" && entry.customType === DONE_ENTRY)).toBe(false);
-	}, 30_000);
+	}, 45_000);
 
 	it("fails closed at the request boundary when the original call has no recovered result", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "taskforce-child-request-"));

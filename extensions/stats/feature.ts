@@ -93,7 +93,7 @@ export class StatsFeature {
 			try {
 				listener();
 			} catch {
-				// A closed panel is not a reason to fail a turn.
+				// A closed view is not a reason to fail a turn.
 			}
 		}
 	}

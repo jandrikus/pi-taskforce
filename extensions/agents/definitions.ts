@@ -47,13 +47,12 @@ export interface AgentDefinition {
 	includeParentAppendSystemPrompt: boolean;
 	piDocs: boolean;
 	fork: boolean;
-	background: boolean;
 	thinking: ThinkingLevel | null;
 	/** §6. The agent types this agent may spawn. `null` means all of them. */
 	subagents: string[] | null;
 	silenceTimeoutMs: number | null;
 	timeoutMs: number;
-	/** Where the definition was read from, for the control panel (§14). */
+	/** Where the definition was read from, for diagnostics (§14). */
 	path: string;
 	scope: "user" | "project";
 }
@@ -112,7 +111,6 @@ const KNOWN_FIELDS = new Set([
 	"includeParentAppendSystemPrompt",
 	"piDocs",
 	"fork",
-	"background",
 	"thinking",
 	"subagents",
 	"silenceTimeoutMs",
@@ -234,7 +232,6 @@ export function parseDefinition(
 				: Boolean(doc.includeParentAppendSystemPrompt),
 		piDocs: doc.piDocs === undefined ? false : Boolean(doc.piDocs),
 		fork: Boolean(doc.fork),
-		background: Boolean(doc.background),
 		thinking: parseThinking(doc.thinking),
 		subagents: parseSubagents(doc.subagents),
 		// Floored whatever the file says (§6).

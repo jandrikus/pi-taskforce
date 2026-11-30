@@ -68,7 +68,7 @@ export interface WaitingQuestion {
 export interface BrokerHooks {
 	/** Delivers the question to this agent as a follow-up, like a report (§13). */
 	wake(message: string): void;
-	/** Something changed, so the panel and the status line redraw (§14). */
+	/** Something changed, so the status line and views redraw (§14). */
 	onChange(): void;
 }
 
@@ -84,7 +84,9 @@ interface OpenAsk {
 	/** The session this ask belongs to, fixed when it was first shown. */
 	sessionId: string | null;
 	/** Closes the overlay without treating it as an explicit cancel. */
-	close: (() => void) | null;
+	close: ((result: AskResult, by?: AskClosed["by"]) => void) | null;
+	/** A linked question went away before or while this render was queued. */
+	withdrawn: boolean;
 	/** The run was aborted; the pending journal and the question stay. */
 	suspended: boolean;
 }
@@ -187,12 +189,6 @@ export class AskBroker {
 	/** Old journals whose draft is preserved but cannot be linked to a call. */
 	legacyCount = 0;
 	private ctx: ExtensionContext | null = null;
-	/**
-	 * §13. A question from a foreground run travels in that call's own result,
-	 * because that result is the parent's very next input. Waking the parent with a
-	 * separate message as well would have it told twice.
-	 */
-	private readonly foreground = new Set<AgentId>();
 
 	constructor(
 		private readonly pi: ExtensionAPI,
@@ -202,16 +198,6 @@ export class AskBroker {
 
 	useContext(ctx: ExtensionContext): void {
 		this.ctx = ctx;
-	}
-
-	/** Marks the next question from this child as one the spawn call will carry. */
-	expectForegroundQuestion(agentId: AgentId): void {
-		this.foreground.add(agentId);
-	}
-
-	/** The question waiting on this agent from that child, if there is one. */
-	waitingFor(agentId: AgentId): WaitingQuestion | null {
-		return this.waitingQuestions.find((question) => question.agentId === agentId) ?? null;
 	}
 
 	get waitingQuestions(): WaitingQuestion[] {
@@ -286,11 +272,7 @@ export class AskBroker {
 		const open = this.open.get(id);
 		if (!open) return;
 		open.suspended = true;
-		try {
-			open.close?.();
-		} catch {
-			// A disposed overlay is already gone.
-		}
+		this.dismissOpen(id, "cancelled");
 	}
 
 	// ------------------------------------------------------- a child asks us
@@ -329,6 +311,7 @@ export class AskBroker {
 			envelope,
 			arrivedAt: Date.now(),
 			resolve: (result) => {
+				if (this.waiting.get(reference) !== entry) return;
 				this.waiting.delete(reference);
 				pending.answer(result);
 				this.hooks.onChange();
@@ -336,7 +319,6 @@ export class AskBroker {
 		};
 		this.waiting.set(reference, entry);
 		this.hooks.onChange();
-		if (this.foreground.delete(agentId)) return;
 		this.hooks.wake(describeQuestion(entry));
 	}
 
@@ -415,6 +397,7 @@ export class AskBroker {
 			);
 		}
 
+		this.dismissOpen(reference, "answered");
 		entry.resolve({
 			outcome: "answered",
 			answers: entry.envelope.ask.questions.map((question) => {
@@ -444,6 +427,7 @@ export class AskBroker {
 	 */
 	releaseAsUnattended(): void {
 		for (const entry of this.waitingQuestions) {
+			this.dismissOpen(entry.reference, "unattended");
 			entry.resolve(UNATTENDED_RESULT);
 			this.record(entry, "unattended: this agent stopped without answering");
 		}
@@ -742,6 +726,72 @@ export class AskBroker {
 		}
 		this.emit(ASK_CLOSE, { id: recovered.pending.id, outcome: "cancelled", by: "terminal" } satisfies AskClosed);
 		this.hooks.onChange();
+	}
+
+	/**
+	 * §14. Offers the first question a non-forked child is waiting on. The
+	 * subagent picker is gone, so this is the surface that puts a question the
+	 * model's follow-up mentioned in front of the user on demand.
+	 */
+	async showWaiting(ctx: ExtensionContext): Promise<boolean> {
+		this.ctx = ctx;
+		const entry = this.waitingQuestions[0];
+		if (!entry) return false;
+		const open = this.open.get(entry.reference);
+		if (open) {
+			if (open.handle) {
+				open.hidden = false;
+				try {
+					open.handle.setHidden(false);
+					open.handle.focus();
+				} catch {
+					// A disposed overlay cannot come back.
+				}
+			}
+			return true;
+		}
+		const result = await this.render(entry.envelope, ctx, entry.reference, {
+			toolCallId: null,
+			assistantEntryId: null,
+		});
+		// The overlay can be torn down without an answer, and the child may have
+		// ended while it was open. Neither may resolve a pending answer, and the
+		// entry may already be gone.
+		if (!result) return true;
+		if (this.waiting.get(entry.reference) !== entry) return true;
+		this.dismissOpen(entry.reference, result.outcome);
+		entry.resolve(result);
+		this.record(entry, "answered by the user");
+		return true;
+	}
+
+	/**
+	 * §12/§13. Takes a linked render off the screen, or stops it from appearing if
+	 * it is still queued. The remote is told once, and only if the ask was published.
+	 */
+	private dismissOpen(id: string, outcome: AskResult["outcome"], by: AskClosed["by"] = "terminal"): void {
+		const open = this.open.get(id);
+		if (!open || open.withdrawn) return;
+		open.withdrawn = true;
+		const close = open.close;
+		if (!close) return;
+		try {
+			close({ outcome, answers: [] }, by);
+		} catch {
+			// A disposed overlay is already gone.
+		}
+	}
+
+	/** §13. A stopped child cannot answer any more, so drop its waiting questions. */
+	forgetChild(agentId: AgentId): void {
+		let removed = false;
+		for (const [reference, entry] of [...this.waiting]) {
+			if (entry.agentId !== agentId) continue;
+			this.waiting.delete(reference);
+			this.dismissOpen(reference, "cancelled");
+			removed = true;
+		}
+		if (removed) this.hooks.onChange();
 	}
 
 	/** How many questions from an earlier process are still offerable. */
@@ -1876,21 +1926,10 @@ export class AskBroker {
 	/** §13. A question whose session is shutting down is answered as cancelled. */
 	cancelAll(reason: string): void {
 		for (const entry of this.waitingQuestions) {
+			this.dismissOpen(entry.reference, "cancelled");
 			entry.resolve(CANCELLED_RESULT);
 			this.record(entry, `cancelled: ${reason}`);
 		}
-	}
-
-	/** §14. Opening a waiting question on demand, from the subagent panel. */
-	async openWaiting(reference: string, ctx: ExtensionContext): Promise<void> {
-		const entry = this.waiting.get(reference);
-		if (!entry) return;
-		const result = await this.render(entry.envelope, ctx, entry.reference, {
-			toolCallId: null,
-			assistantEntryId: null,
-		});
-		entry.resolve(result);
-		this.record(entry, "answered by the user");
 	}
 
 	// ------------------------------------------------------------- rendering
@@ -1971,6 +2010,7 @@ export class AskBroker {
 			handle: null,
 			hidden: false,
 			close: null,
+			withdrawn: false,
 			suspended: false,
 		};
 		this.open.set(id, open);
@@ -1980,6 +2020,12 @@ export class AskBroker {
 			if (!ctx.hasUI) {
 				this.open.delete(id);
 				return UNATTENDED_RESULT;
+			}
+			// The question this render belongs to ended while it waited for the
+			// screen. Do not put a stale copy in front of the user.
+			if (open.withdrawn) {
+				this.open.delete(id);
+				return CANCELLED_RESULT;
 			}
 			if (ctx.mode !== "tui") {
 				const result = await runDialogs(ctx.ui, envelope.ask);
@@ -1996,10 +2042,10 @@ export class AskBroker {
 			};
 			const shown = ctx.ui.custom<AskResult>(
 				(tui, theme, _keybindings, rawDone) => {
-					open.close = () => {
+					open.close = (result, by = "terminal") => {
 						if (closed) return;
-						closed = true;
-						rawDone(CANCELLED_RESULT);
+						closeRemote(result.outcome, by);
+						rawDone(result);
 					};
 					// §12. Whichever side answers first, this terminal or a remote such as a
 					// phone, closes the ask on both. The answers are journalled and made

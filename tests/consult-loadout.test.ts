@@ -27,4 +27,5 @@ it.each(["worker", "worker-sol"])('loads consultation without delegation or extr
 	const result = await consult.execute("c1", { question: "Which layout?" }, undefined, undefined, { mode: "rpc", ui: { input } } as never);
 	expect(input).toHaveBeenCalledWith(CONSULT_PREFIX + "Which layout?", undefined, { signal: undefined });
 	expect(result.content).toEqual([{ type: "text", text: "Use tabs" }]);
-});
+// Loading the real extension can exceed Vitest's 5s unit-test limit on a cold parallel run.
+}, 30_000);

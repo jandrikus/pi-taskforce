@@ -1,7 +1,7 @@
 /**
  * A read-only, scrollable page of lines, live while things are running.
  *
- * The subagent panel (§14) is this shape: a title, a body somebody else
+ * The cost and stats pages are this shape: a title, a body somebody else
  * produces, and a key map that only moves the view.
  */
 
@@ -21,7 +21,7 @@ export interface ScrollerOptions {
 	/**
 	 * Maximum total height in rows, given the terminal height. The custom
 	 * editor shares the screen with the transcript and footer, so callers that
-	 * draw a full page pass a value below the terminal height. Existing panels
+	 * draw a full page pass a value below the terminal height. Existing views
 	 * that leave it unset keep their old sizing.
 	 */
 	maxHeight?: (terminalRows: number) => number;

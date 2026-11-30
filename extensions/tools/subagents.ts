@@ -46,7 +46,7 @@ export function registerSubagentTools(
 			"A status is running, compacting, idle or failed. Idle means finished or closed; either kind " +
 			"wakes up again when you message it. A child near the top of its context is better given a " +
 			"fresh subagent than more work.\n\n" +
-			"A finished background child whose report has not reached you yet is marked report queued. " +
+			"A finished child whose report has not reached you yet is marked report queued. " +
 			"The report arrives when your current turn ends, so end the turn instead of waiting for it.",
 		promptSnippet: snippet("listSubagents"),
 		promptGuidelines: options.withPromptText ? prompts.SUBAGENT_GUIDELINES : undefined,

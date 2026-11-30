@@ -1,6 +1,6 @@
 /**
- * `/cost`: the scrollable session cost page, on the same scroller as the
- * subagent panel. In a non-TUI mode the same lines go to a notification.
+ * `/cost`: the scrollable session cost page, on the shared scroller.
+ * In a non-TUI mode the same lines go to a notification.
  */
 
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";

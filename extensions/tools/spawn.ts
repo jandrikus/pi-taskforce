@@ -1,10 +1,9 @@
 /** §7. One delegation tool. Agent types select defaults, not different call arguments. */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 
-import { delegationProblem, THINKING_LEVELS, type ThinkingLevel } from "../agents/definitions.js";
+import { delegationProblem } from "../agents/definitions.js";
 import type { Orchestration } from "../agents/orchestration.js";
 import type { Taskforce } from "../runtime.js";
 
@@ -40,13 +39,9 @@ export function registerSpawnTools(
 			type: Type.Optional(Type.String({ default: "general", description: "Agent type. Default general" })),
 			advisor: Type.Optional(Type.String({ minLength: 1, description: "Grant this non-forked worker consultation with your direct design-advisor child, by uuid" })),
 			goal: Type.String({ minLength: 1, description: "Complete goal, context, constraints and how to verify the result" }),
-			background: Type.Optional(Type.Boolean({ description: "Override the type's default. false waits for its report; true returns immediately" })),
 			fork: Type.Optional(Type.Boolean({ description: "Override the type's default. true copies your conversation into the child" })),
-			thinking: Type.Optional(StringEnum(THINKING_LEVELS, {
-				description: "Override the type's default thinking level",
-			})),
 		}, { additionalProperties: false }),
-		async execute(_id, params, signal) {
+		async execute(_id, params) {
 			const refuse = (body: string) => ({
 				content: [{ type: "text" as const, text: body }], details: { refused: true },
 			});
@@ -63,13 +58,8 @@ export function registerSpawnTools(
 			const controls = {
 				...(params.advisor !== undefined ? { advisor: params.advisor } : {}),
 				fork: params.fork ?? definition.fork,
-				background: params.background ?? definition.background,
-				// pi-ai's StringEnum is typed against pi-schema, which typebox's Static
-				// does not read, so the enum arrives here as `{}`. The schema still
-				// restricts it to THINKING_LEVELS.
-				thinking: (params.thinking as ThinkingLevel | undefined) ?? definition.thinking,
 			};
-			const body = await orchestration.spawn(definition, params.goal, controls, signal);
+			const body = await orchestration.spawn(definition, params.goal, controls);
 			return { content: [{ type: "text" as const, text: body }], details: {} };
 		},
 	});

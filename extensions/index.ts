@@ -13,7 +13,7 @@
 import { fileURLToPath } from "node:url";
 
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { type KeyId, Text } from "@earendil-works/pi-tui";
+import { Text } from "@earendil-works/pi-tui";
 
 import { AskBroker } from "./ask/broker.js";
 import { Orchestration, REPORT_MESSAGE } from "./agents/orchestration.js";
@@ -35,7 +35,6 @@ import { registerAskTools } from "./tools/ask.js";
 import { registerConsult } from "./tools/consult.js";
 import { registerSpawnTools } from "./tools/spawn.js";
 import { registerSubagentTools } from "./tools/subagents.js";
-import { openPanel } from "./ui/panel.js";
 import { listingText, TodoWidget } from "./ui/todos.js";
 
 const EXTENSION_ENTRY = fileURLToPath(import.meta.url);
@@ -90,8 +89,8 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	const broker = new AskBroker(pi, tf, {
-		// §13. A background child's question arrives like a report: after the
-		// current run, starting a turn when the parent is idle.
+		// §13. A child's question arrives like a report: after the current run,
+		// starting a turn when the parent is idle.
 		wake: (message) => {
 			pi.sendMessage(
 				{ customType: QUESTION_MESSAGE, content: message, display: true },
@@ -101,7 +100,7 @@ export default function (pi: ExtensionAPI) {
 		onChange: () => onChange(),
 	});
 
-	const orchestration = new Orchestration(pi, tf, broker, onChange);
+	const orchestration = new Orchestration(pi, tf, onChange);
 
 	// ---------------------------------------------------------- registration
 
@@ -202,6 +201,15 @@ export default function (pi: ExtensionAPI) {
 				"warning",
 			);
 		}
+		if (tf.isRoot && tf.catalog.failures.length > 0 && ctx.hasUI) {
+			ctx.ui.notify(
+				[
+					"pi-taskforce: these agent definition files were skipped:",
+					...tf.catalog.failures.map((failure) => `  ${failure.path}\n    ${failure.reason}`),
+				].join("\n"),
+				"warning",
+			);
+		}
 		tf.bindSession(ctx.sessionManager.getSessionId() ?? null, ctx.sessionManager.getSessionFile() ?? null);
 		// §9. The children this agent can address are read from its own branch.
 		tf.children.load(ctx.sessionManager.getBranch());
@@ -234,7 +242,9 @@ export default function (pi: ExtensionAPI) {
 				recordFailed: (agentId, failed) => tf.children.update(agentId, { failed }),
 				onConsult: (worker, question) => orchestration.consult(worker, question),
 				onAsk: (agentId, pending) => broker.onChildAsk(agentId, pending),
-				onRunEnd: () => {
+				onRunEnd: (agentId) => {
+					// A stopped child's question cannot be answered any more.
+					broker.forgetChild(agentId);
 					onChange();
 					// A finished child is a lifecycle boundary, unlike its stream updates.
 					costs?.refresh();
@@ -402,7 +412,7 @@ export default function (pi: ExtensionAPI) {
 		// as unattended; nobody else can reach that question.
 		broker.releaseAsUnattended();
 
-		// §8. A child with background children stays up, and their reports wake it.
+		// §8. A child with running children stays up, and their reports wake it.
 		// Otherwise it has finished, and its last message is its report.
 		if ((tf.supervisor?.liveRuns.length ?? 0) > 0) return;
 		ctx.shutdown();
@@ -462,18 +472,18 @@ export default function (pi: ExtensionAPI) {
 
 	if (features.subagents && tf.isRoot) {
 		pi.registerCommand("subagents", {
-			description: "Open the subagent panel, or stop every subagent",
+			description: "Stop every subagent",
 			getArgumentCompletions: (prefix) =>
 				["stop"].filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value })),
 			handler: async (args, ctx) => {
 				ctxRef = ctx;
-				if (args.trim().toLowerCase() === "stop") {
-					const stopped = await tf.supervisor?.stopAll("stopped by the user");
-					ctx.ui.notify(`pi-taskforce: stopped ${stopped ?? 0} subagent run(s).`, "info");
-					onChange();
+				if (args.trim().toLowerCase() !== "stop") {
+					ctx.ui.notify("pi-taskforce: usage: /subagents stop", "info");
 					return;
 				}
-				await openPanel(tf, broker, ctx, panelActions(tf, broker, ctx, onChange));
+				const stopped = await tf.supervisor?.stopAll("stopped by the user");
+				ctx.ui.notify(`pi-taskforce: stopped ${stopped ?? 0} subagent run(s).`, "info");
+				onChange();
 			},
 		});
 
@@ -484,14 +494,6 @@ export default function (pi: ExtensionAPI) {
 				const stopped = await tf.supervisor?.stopAll("stopped by the user");
 				ctx.ui.notify(`pi-taskforce: stopped ${stopped ?? 0} subagent run(s).`, "info");
 				onChange();
-			},
-		});
-
-		pi.registerShortcut(`alt+${tf.settings.subagents.panelKey}` as KeyId, {
-			description: "pi-taskforce: open the subagent panel",
-			handler: async (ctx) => {
-				ctxRef = ctx;
-				await openPanel(tf, broker, ctx, panelActions(tf, broker, ctx, onChange));
 			},
 		});
 	}
@@ -505,6 +507,7 @@ export default function (pi: ExtensionAPI) {
 			broker.useContext(ctx);
 			if (broker.reopen()) return;
 			if (await broker.showRecovered(ctx)) return;
+			if (await broker.showWaiting(ctx)) return;
 			ctx.ui.notify("pi-taskforce: no question is waiting.", "info");
 		},
 	});
@@ -531,6 +534,7 @@ export default function (pi: ExtensionAPI) {
 				}
 				if (broker.reopen()) return;
 				if (await broker.showRecovered(ctx)) return;
+				if (await broker.showWaiting(ctx)) return;
 				ctx.ui.notify("pi-taskforce: no question is waiting.", "info");
 			},
 		});
@@ -596,21 +600,6 @@ function refreshRunWidget(tf: Taskforce, ctx: ExtensionContext | null): void {
 	if (drawn === lastRunWidget) return;
 	lastRunWidget = drawn;
 	ctx.ui.setWidget(RUN_WIDGET_KEY, lines);
-}
-
-function panelActions(tf: Taskforce, broker: AskBroker, ctx: ExtensionContext, onChange: () => void) {
-	return {
-		stopAll: () => {
-			void tf.supervisor?.stopAll("stopped by the user").then(onChange).catch(() => {});
-		},
-		stopOne: (agentId: string) => {
-			const run = tf.supervisor?.runFor(agentId);
-			void run?.stop("stopped by the user").then(onChange).catch(() => {});
-		},
-		openQuestion: (reference: string) => {
-			void broker.openWaiting(reference, ctx).catch(() => {});
-		},
-	};
 }
 
 /**

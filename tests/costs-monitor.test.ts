@@ -176,7 +176,7 @@ describe("cost monitor", () => {
 		vi.useRealTimers();
 	});
 
-	it("notifies subscribers for a panel redraw and stops after disposal", async () => {
+	it("notifies subscribers for a view redraw and stops after disposal", async () => {
 		const seen = vi.fn();
 		const monitor = new CostMonitor({ read: async () => sample(0.1) });
 		const unsubscribe = monitor.subscribe(seen);

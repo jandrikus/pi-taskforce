@@ -56,16 +56,15 @@ seen this conversation:
 - how to check the result, and when to stop and ask instead of guessing;
 - what the report should contain.
 
-Background children run at the same time in the same filesystem. Two that write the same checkout, build
-output, ports or fixtures collide; give each its own files, or its own git worktree, or run them in turn.
+Subagents run alongside you in the same filesystem. Two that write the same checkout, build output, ports
+or fixtures collide; give each its own files, or its own git worktree, or run them in turn.
 
-The subagent tool takes three optional controls; omitted controls use the selected type's defaults:
-- \`background\`: false waits for the report. true returns at once and the report arrives later as a
-  message; meanwhile you can keep working, start others, or end your turn. A report never cuts into a
-  turn: it waits until your turn ends, so do not poll or sleep for it.
-- \`fork\`: true starts the child with a copy of your conversation. Use it when your context matters, and
-  leave it off for a clean, cheaper start.
-- \`thinking\`: how hard the child thinks.
+A report never cuts into a turn: it arrives as a message once the child finishes and your current turn
+has ended. While you keep calling tools it waits, so do not poll or sleep for it. Keep working, start
+others, or end your turn.
+
+\`fork\`: true starts the child with a copy of your conversation. Use it when your context matters, and
+leave it off for a clean, cheaper start.
 
 A report is the child's account of its work, not proof. Check the claims your next step depends on.
 

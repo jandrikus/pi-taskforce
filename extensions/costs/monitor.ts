@@ -162,7 +162,7 @@ export class CostMonitor {
 			try {
 				listener();
 			} catch {
-				// One closed panel must not stop the others.
+				// One closed view must not stop the others.
 			}
 		}
 	}

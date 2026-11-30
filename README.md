@@ -8,7 +8,7 @@ The `subagent` tool starts subagents as separate `pi` processes.
 Each subagent sends its questions to its parent agent.
 The parent answers the question or asks the user.
 
-Background reports and questions do not interrupt the current run.
+Subagent reports and questions do not interrupt the current run.
 They arrive after the run and start a new turn only when the agent is idle.
 The extension does not remind agents about TODO lists or unanswered questions.
 
@@ -110,6 +110,7 @@ A project definition can load executable extension code into a child process.
 The trust requirement prevents a cloned repository from loading that code without approval.
 The extension cannot detect a "this session only" trust decision because it loads before pi asks for that decision.
 If the extension skips project files, a warning identifies them.
+A definition file that does not parse is skipped, and a warning at session start names its path and reason.
 
 ```yaml
 name: scout                       # type identifier: letters, digits, - and _
@@ -123,8 +124,7 @@ taskTemplate: |
 tools: [read, grep, find, ls]     # pi's own tools; empty or absent means unrestricted
 model: ""                         # exact provider/id; empty runs on the parent's current model
 subagents: none                   # or a list of types; absent means all of them
-fork: false                       # per-agent defaults for the three controls
-background: true
+fork: false                       # default for the fork control
 thinking: medium                  # empty runs at the parent's current level
 silenceTimeoutMs: 600000
 timeoutMs: 0                      # 0 means no wall-clock limit
@@ -140,7 +140,7 @@ piDocs: false
 Set `model` to an exact `provider/id` from `pi --list-models`.
 The extension does not use approximate matching.
 At session start, it checks each pinned model against pi's model list and available credentials.
-If a check fails, a warning and the subagent panel identify the model.
+If a check fails, a warning identifies the model.
 That agent type uses the parent's model until you fix the configuration.
 
 A child without a valid pinned model uses the parent's current model at launch, including its provider.
@@ -158,17 +158,7 @@ If the template does not contain `{goal}`, the extension appends the goal after 
 
 To share one design conversation, first start a `design-advisor` with `subagent` and read its report. Pass its UUID as `advisor` when starting a non-forked `worker` or `worker-sol`. That worker can call `consultAdvisor({ question })` and receives the answer as its tool result. This works with `subagents: none` and `extensions: []`. The worker cannot list, steer or close the advisor. The lead keeps ownership. If the advisor is busy, the question is not sent; retry once the current exchange finishes. An idle advisor needs its saved transcript and a free child slot to answer.
 
-`subagent` has three optional run controls.
-Each uses the agent type's default value unless the call overrides it:
-
-- `background: false` waits for the child and returns its report as the tool result.
-  `background: true` returns immediately and delivers the report later as a follow-up message.
-- `fork: true` starts the child with a copy of the parent's conversation and the same prompt to preserve the provider's cache.
-- `thinking` sets the child's thinking level.
-
-If a foreground child asks a question, the tool call returns control to the parent.
-The child continues in the background.
-Interrupting the foreground call has the same effect.
+`subagent` has one optional run control: `fork: true` starts the child with a copy of the parent's conversation and the same prompt to preserve the provider's cache. A finished child's report is delivered later as a follow-up message, after the current turn ends.
 
 ### Extensions, tools, and skills
 
@@ -278,6 +268,7 @@ the last second of typing.
 If pi stops with a question unanswered, the next process that opens the same
 branch offers it again from `/questions` or `Alt+Q`, with its draft and position.
 The phone receives it through the same ask widget and the same `ask:open` bridge.
+When the question is answered elsewhere or withdrawn, that bridge closes its card exactly once.
 A child's own question is journalled in the child's session and re-sent through
 the extension UI protocol when the child is restarted, so the parent sees a new
 request and the answer is written where that child's model reads it. The child's
@@ -389,7 +380,7 @@ The parent can answer with `answer_subagent`, ask the user with `ask`, or contin
 The child remains paused until it receives an answer.
 Its silence timeout does not advance while it waits.
 The status line shows the number of pending questions.
-You can answer them from the subagent panel.
+You can answer them from the question overlay, opened with `/questions` or `Alt+Q`, including a child's waiting question that no surface has opened yet.
 
 A subagent asks the user directly if every launch between the root and that subagent used `fork: true`.
 The overlay identifies the subagent.
@@ -403,10 +394,8 @@ Omitted and unattended answers instruct the agent to continue with its own judgm
 |---|---|
 | `/todos` | Print this session's TODO lists to the terminal only |
 | `/new-keep` | Start a new session with a copy of this session's open TODO lists |
-| `/subagents` | Open the subagent panel |
 | `/subagents stop` | Stop every subagent |
 | `Ctrl+Shift+T` | Hide or show the TODO widget |
-| `Alt+1` | Open the subagent panel |
 | `Alt+S` | Stop every subagent |
 
 ## Settings
@@ -421,7 +410,7 @@ The following list contains all supported settings.
 ```json
 {
   "todos": { "enabled": true, "widget": true, "dir": "" },
-  "subagents": { "enabled": true, "maxDepth": 3, "maxRunning": 8, "silenceTimeoutMs": 600000, "panelKey": 1, "agentDirs": [], "sharedExtensions": [], "sharedTools": [] },
+  "subagents": { "enabled": true, "maxDepth": 3, "maxRunning": 8, "silenceTimeoutMs": 600000, "agentDirs": [], "sharedExtensions": [], "sharedTools": [] },
   "ask": { "enabled": true, "notify": true }
 }
 ```

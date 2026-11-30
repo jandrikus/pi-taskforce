@@ -7,7 +7,6 @@ import { builtinGeneral, parseDefinition, renderGoal } from "../extensions/agent
 import { Orchestration, REPORT_MESSAGE } from "../extensions/agents/orchestration.js";
 import { CHILD_ENTRY, type AgentRecord } from "../extensions/agents/records.js";
 import { Supervisor } from "../extensions/agents/supervisor.js";
-import type { AskBroker } from "../extensions/ask/broker.js";
 import { Taskforce } from "../extensions/runtime.js";
 import { registerSpawnTools } from "../extensions/tools/spawn.js";
 import { registerSubagentTools } from "../extensions/tools/subagents.js";
@@ -56,9 +55,8 @@ function setup(options: { maxDepth?: number; spawnable?: string[]; registerRoste
 			} as never,
 		};
 	});
-	const broker = { expectForegroundQuestion: vi.fn() } as unknown as AskBroker;
 	const onChange = vi.fn();
-	const orchestration = new Orchestration(pi, tf, broker, onChange);
+	const orchestration = new Orchestration(pi, tf, onChange);
 	registerSpawnTools(pi, tf, orchestration, {
 		registerRoster: options.registerRoster ?? true,
 		allowed: (name) => !options.spawnable || options.spawnable.includes(name),
@@ -68,7 +66,7 @@ function setup(options: { maxDepth?: number; spawnable?: string[]; registerRoste
 		const result = await tools.get(name)!.execute("call-1", args);
 		return result.content.map((part) => part.text).join("\n");
 	};
-	return { tools, tf, spawn, broker, onChange, call, sendMessage, entries, orchestration, supervisor };
+	return { tools, tf, spawn, onChange, call, sendMessage, entries, orchestration, supervisor };
 }
 
 describe("§7 subagent", () => {
@@ -77,14 +75,14 @@ describe("§7 subagent", () => {
 		expect(tools.has("general")).toBe(false);
 		expect(tools.has("delegate")).toBe(false);
 		const schema = tools.get("subagent")!.parameters;
-		expect(Object.keys(schema.properties)).toEqual(["type", "advisor", "goal", "background", "fork", "thinking"]);
+		expect(Object.keys(schema.properties)).toEqual(["type", "advisor", "goal", "fork"]);
 		expect(schema.required).toEqual(["goal"]);
 		expect(schema.properties.type!.default).toBe("general");
 		expect(Check(schema, { goal: "Do it" })).toBe(true);
-		expect(Check(schema, { goal: "Do it", thinking: "max", background: true, fork: true })).toBe(true);
+		expect(Check(schema, { goal: "Do it", fork: true })).toBe(true);
 		for (const bad of [
 			{}, { goal: "" }, { goal: "Do it", taskId: 1 },
-			{ goal: "Do it", thinking: "enormous" }, { goal: "Do it", background: "yes" },
+			{ goal: "Do it", thinking: "max" }, { goal: "Do it", background: true },
 			{ goal: "Do it", context: "old custom parameter" },
 		]) expect(Check(schema, bad)).toBe(false);
 	});
@@ -112,17 +110,16 @@ describe("§7 subagent", () => {
 		expect(start).toHaveBeenCalledOnce();
 		expect(start.mock.calls[0]![0].uuid).toBe(advisor);
 		expect(start.mock.calls[0]![2]).toContain("Which layout?");
-		expect(sendMessage).not.toHaveBeenCalled();
 	});
 
 	it("defaults to general and records the child in the parent's session", async () => {
 		const { spawn, call, entries } = setup();
-		expect(await call("subagent", { goal: "Do it" })).toMatch(/Done/);
+		expect(await call("subagent", { goal: "Do it" })).toMatch(/Started general as/);
 		expect(spawn).toHaveBeenCalledOnce();
 		const [request, child] = spawn.mock.calls[0]!;
 		expect(request.goal).toBe("Do it");
 		expect(request.definition.name).toBe("general");
-		expect(request.controls).toEqual({ background: false, fork: false, thinking: null });
+		expect(request.controls).toEqual({ fork: false });
 		expect(child.uuid).toMatch(/^[\da-f-]{36}$/);
 		expect(child.parentUuid).toBe("root-1");
 		expect(child.depth).toBe(2);
@@ -130,7 +127,7 @@ describe("§7 subagent", () => {
 	});
 
 	it("names the model the child actually got, so nobody has to ask it", async () => {
-		const { tf, spawn, call } = setup();
+		const { tf, spawn, call, sendMessage } = setup();
 		spawn.mockImplementation(async (_request, child) => {
 			tf.children.add(child);
 			return {
@@ -144,28 +141,29 @@ describe("§7 subagent", () => {
 				} as never,
 			};
 		});
-		const reply = await call("subagent", { goal: "Do it" });
-		expect(reply).toMatch(/Report from general `[\da-f-]{36}` on `deepseek\/deepseek-flash` at thinking level `low`\./);
+		await call("subagent", { goal: "Do it" });
+		await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+		expect(sendMessage.mock.calls[0]![0].content).toMatch(/Report from general `[\da-f-]{36}` on `deepseek\/deepseek-flash` at thinking level `low`\./);
 	});
 
-	it("uses preset model, tools, instructions and controls, with explicit overrides", async () => {
+	it("uses preset model, tools, instructions and fork default, with an explicit override", async () => {
 		const { tools, tf, spawn, call } = setup();
 		const preset = parseDefinition([
 			"name: scout", "label: Scout", "model: fast-model", "tools: [read, bash]",
 			"identity: Inspect but do not edit", "appendSystemPrompt: Report relevant files",
-			"taskTemplate: 'Investigate {goal}'", "background: true", "fork: true", "thinking: low",
+			"taskTemplate: 'Investigate {goal}'", "fork: true", "thinking: low",
 		].join("\n"), "/scout.yml", "user");
 		tf.catalog.byName.set("scout", preset);
 		await call("subagent", { type: "scout", goal: "the parser" });
 		expect(spawn.mock.calls[0]![0].definition).toBe(preset);
-		expect(spawn.mock.calls[0]![0].controls).toEqual({ background: true, fork: true, thinking: "low" });
-		await call("subagent", { type: "scout", goal: "the tests", background: false, fork: false, thinking: "high" });
-		expect(spawn.mock.calls[1]![0].controls).toEqual({ background: false, fork: false, thinking: "high" });
+		expect(spawn.mock.calls[0]![0].controls).toEqual({ fork: true });
+		await call("subagent", { type: "scout", goal: "the tests", fork: false });
+		expect(spawn.mock.calls[1]![0].controls).toEqual({ fork: false });
 		expect(tools.has("scout")).toBe(false);
 	});
 
 	it("rejects unknown, malformed and unmigrated types before spawning", async () => {
-		const { tf, spawn, call } = setup();
+		const { tf, spawn, call, sendMessage } = setup();
 		expect(await call("subagent", { type: "missing", goal: "Do it" })).toMatch(/Unknown or disabled.*missing/);
 		expect(await call("subagent", { goal: "  " })).toMatch(/non-empty goal/);
 		tf.catalog.byName.set("legacy", parseDefinition("name: legacy\nlabel: Legacy\ntaskTemplate: 'Check {target}'", "/legacy.yml", "user"));
@@ -194,9 +192,9 @@ describe("§7 subagent", () => {
 });
 
 describe("§10 reports", () => {
-	it("delivers a background report as a follow-up that never cuts into a run", async () => {
+	it("delivers a report as a follow-up that never cuts into a run", async () => {
 		const { call, sendMessage } = setup();
-		expect(await call("subagent", { goal: "Do it", background: true })).toMatch(/in the background/);
+		expect(await call("subagent", { goal: "Do it" })).toMatch(/Started general as/);
 		await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
 		const [message, delivery] = sendMessage.mock.calls[0]!;
 		expect(message.customType).toBe(REPORT_MESSAGE);
@@ -206,14 +204,14 @@ describe("§10 reports", () => {
 
 	it("tells the parent the report waits for its turn to end", async () => {
 		const { call } = setup();
-		const started = await call("subagent", { goal: "Do it", background: true });
+		const started = await call("subagent", { goal: "Do it" });
 		expect(started).toMatch(/your current turn has ended/);
 		expect(started).toMatch(/do not poll or sleep/);
 	});
 
 	it("marks a report queued in listSubagents until it is delivered", async () => {
 		const { call, sendMessage, orchestration } = setup();
-		await call("subagent", { goal: "Do it", background: true });
+		await call("subagent", { goal: "Do it" });
 		await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
 		const uuid = sendMessage.mock.calls[0]![0].details.agentId as string;
 
@@ -224,7 +222,7 @@ describe("§10 reports", () => {
 
 	it("forgets queued marks when the parent settles", async () => {
 		const { call, sendMessage, orchestration } = setup();
-		await call("subagent", { goal: "Do it", background: true });
+		await call("subagent", { goal: "Do it" });
 		await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
 		const uuid = sendMessage.mock.calls[0]![0].details.agentId as string;
 		expect(orchestration.hasQueuedReport(uuid)).toBe(true);
@@ -236,7 +234,7 @@ describe("§10 reports", () => {
 		const { call, sendMessage, orchestration, supervisor } = setup();
 		const messageChild = vi.spyOn(supervisor, "messageChild");
 		vi.spyOn(supervisor, "transcriptProblem").mockReturnValue(null);
-		await call("subagent", { goal: "Do it", background: true });
+		await call("subagent", { goal: "Do it" });
 		await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
 		const uuid = sendMessage.mock.calls[0]![0].details.agentId as string;
 

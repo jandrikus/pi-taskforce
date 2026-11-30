@@ -262,7 +262,7 @@ export class ChildRun {
 		return !this.ended && this.process.isRunning;
 	}
 
-	/** True when the child has settled: finished, or waiting on background work of its own. */
+	/** True when the child has settled: finished, or waiting on work of its own children. */
 	get isIdle(): boolean {
 		return this.idle;
 	}

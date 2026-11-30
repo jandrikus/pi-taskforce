@@ -28,8 +28,6 @@ export interface SubagentsSettings {
 	maxRunning: number;
 	/** §3, §8. How long a child may send nothing mid-run before it is stopped. */
 	silenceTimeoutMs: number;
-	/** §16. Which number key opens the subagent panel with Alt. */
-	panelKey: number;
 	/** §6. More agent directories, read before `~/.pi/agents`. Global file only. */
 	agentDirs: string[];
 	/** Required infrastructure for every child. Global settings only. */
@@ -53,7 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	todos: { enabled: true, widget: true, dir: "" },
 	subagents: {
 		enabled: true, maxDepth: 3, maxRunning: 8, silenceTimeoutMs: 10 * 60 * 1000,
-		panelKey: 1, agentDirs: [], sharedExtensions: [], sharedTools: [],
+		agentDirs: [], sharedExtensions: [], sharedTools: [],
 	},
 	ask: { enabled: true, notify: true },
 };
@@ -121,13 +119,13 @@ function readPatch(path: string): SettingsPatch {
 const SECTION_KEYS = {
 	todos: new Set(["enabled", "widget", "dir"]),
 	subagents: new Set([
-		"enabled", "maxDepth", "maxRunning", "silenceTimeoutMs", "panelKey",
+		"enabled", "maxDepth", "maxRunning", "silenceTimeoutMs",
 		"agentDirs", "sharedExtensions", "sharedTools",
 	]),
 	ask: new Set(["enabled", "notify"]),
 } as const;
 const BOOLEAN_KEYS = new Set(["enabled", "widget", "notify"]);
-const NUMBER_KEYS = new Set(["maxDepth", "maxRunning", "silenceTimeoutMs", "panelKey"]);
+const NUMBER_KEYS = new Set(["maxDepth", "maxRunning", "silenceTimeoutMs"]);
 const STRING_KEYS = new Set(["dir"]);
 const STRING_LIST_KEYS = new Set(["agentDirs", "sharedExtensions", "sharedTools"]);
 
@@ -206,7 +204,6 @@ function normalize(settings: Settings): Settings {
 			maxDepth: clampInt(settings.subagents.maxDepth, 1, 16, 3),
 			maxRunning: clampInt(settings.subagents.maxRunning, 1, 64, 8),
 			silenceTimeoutMs: clampInt(settings.subagents.silenceTimeoutMs, 10_000, 86_400_000, 600_000),
-			panelKey: clampInt(settings.subagents.panelKey, 0, 9, 1),
 			agentDirs: agentDirList(settings.subagents.agentDirs),
 			sharedExtensions: stringList(settings.subagents.sharedExtensions),
 			sharedTools: stringList(settings.subagents.sharedTools),

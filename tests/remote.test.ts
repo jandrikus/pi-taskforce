@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { AskBroker } from "../extensions/ask/broker.js";
+import { ChildRecords } from "../extensions/agents/records.js";
 import { DONE_ENTRY, PENDING_ENTRY } from "../extensions/ask/journal.js";
 import { ASK_CLOSE, ASK_OPEN, type RemoteAsk, normalizeRemoteAnswer } from "../extensions/ask/remote.js";
 import { validateAsk } from "../extensions/ask/schema.js";
@@ -78,7 +79,15 @@ describe("§12 the broker publishes the ask it shows", () => {
 			sendMessage: (message: any) => entries.push({ type: message.customType, data: message.details }),
 			events: { emit: (channel: string, data: unknown) => bus.push({ channel, data }) },
 		};
-		const tf = { self: { uuid: "root" }, isRoot: true, asksUserDirectly: true, depth: 0, settings: { ask: { notify: false } } } as unknown as Taskforce;
+		const children = new ChildRecords(() => {});
+		const tf = {
+			self: { uuid: "root" },
+			isRoot: true,
+			asksUserDirectly: true,
+			depth: 0,
+			settings: { ask: { notify: false } },
+			children,
+		} as unknown as Taskforce;
 		const broker = new AskBroker(pi as never, tf, { wake: () => {}, onChange: () => {} });
 		let terminalDone: ((r: AskResult) => void) | null = null;
 		let component: { handleInput?: (data: string) => void } | null = null;
@@ -109,7 +118,7 @@ describe("§12 the broker publishes the ask it shows", () => {
 					}),
 			},
 		};
-		return { bus, entries, broker, ctx, handle, component: () => component!, terminal: () => terminalDone! };
+		return { bus, entries, broker, ctx, handle, tf, component: () => component!, terminal: () => terminalDone! };
 	}
 
 	it("lets a remote answer close the overlay, once", async () => {
@@ -125,6 +134,197 @@ describe("§12 the broker publishes the ask it shows", () => {
 		expect(result.answers[0]!.labels).toEqual(["SQLite"]);
 		expect(open.answer({ answers: [{ id: "db", values: ["pg"] }] })).toMatch(/already answered/);
 		expect(bus.filter((e) => e.channel === ASK_CLOSE).map((e) => e.data)).toEqual([{ id: open.id, outcome: "answered", by: "remote" }]);
+	});
+
+	it("offers a non-forked child's waiting question, and resolves it once", async () => {
+		const { bus, broker, ctx, tf } = setup();
+		tf.children.add({
+			uuid: "child-1", parentUuid: "root", type: "worker", failed: false, sessionFile: null,
+			spawnedAt: 0, depth: 1, forked: false,
+		});
+		const answered: AskResult[] = [];
+		const pending = {
+			requestId: "r",
+			envelope: {
+				from: { agentId: "child-1", agentType: "worker", depth: 1 },
+				via: [],
+				asksUserDirectly: false,
+				ask: askOf([db]),
+			},
+			arrivedAt: Date.now(),
+			answer: (result: AskResult) => answered.push(result),
+		};
+		broker.onChildAsk("child-1", pending as never);
+		const reference = broker.waitingQuestions[0]!.reference;
+
+		const opening = broker.showWaiting(ctx as never);
+		await new Promise((r) => setTimeout(r, 0));
+		const open = bus.filter((e) => e.channel === ASK_OPEN).at(-1)!.data as RemoteAsk;
+		expect(open.id).toBe(reference);
+		open.answer({ answers: [{ id: "db", values: ["lite"] }] });
+		expect(await opening).toBe(true);
+
+		expect(answered).toHaveLength(1);
+		expect(answered[0]!.answers[0]!.labels).toEqual(["SQLite"]);
+		expect(broker.waitingQuestions).toHaveLength(0);
+		expect(await broker.showWaiting(ctx as never)).toBe(false);
+		expect(open.answer({ answers: [{ id: "db", values: ["pg"] }] })).toMatch(/already answered/);
+	});
+
+	it("closes a published waiting question when the child stops, exactly once", async () => {
+		const { bus, broker, ctx, tf } = setup();
+		tf.children.add({
+			uuid: "child-1", parentUuid: "root", type: "worker", failed: false, sessionFile: null,
+			spawnedAt: 0, depth: 1, forked: false,
+		});
+		const answered: AskResult[] = [];
+		broker.onChildAsk("child-1", {
+			requestId: "r",
+			envelope: {
+				from: { agentId: "child-1", agentType: "worker", depth: 1 },
+				via: [],
+				asksUserDirectly: false,
+				ask: askOf([db]),
+			},
+			arrivedAt: Date.now(),
+			answer: (result: AskResult) => answered.push(result),
+		} as never);
+		const reference = broker.waitingQuestions[0]!.reference;
+
+		const opening = broker.showWaiting(ctx as never);
+		await new Promise((r) => setTimeout(r, 0));
+		const open = bus.filter((e) => e.channel === ASK_OPEN).at(-1)!.data as RemoteAsk;
+		expect(open.id).toBe(reference);
+
+		broker.forgetChild("child-1");
+		expect(await opening).toBe(true);
+		expect(bus.filter((e) => e.channel === ASK_CLOSE).map((e) => e.data)).toEqual([
+			{ id: reference, outcome: "cancelled", by: "terminal" },
+		]);
+		expect(open.answer({ answers: [{ id: "db", values: ["lite"] }] })).toMatch(/already answered/);
+		expect(answered).toHaveLength(0);
+	});
+
+	it("does not show a queued waiting question after its child stops", async () => {
+		const { bus, broker, ctx, tf, terminal } = setup();
+		tf.children.add({
+			uuid: "child-1", parentUuid: "root", type: "worker", failed: false, sessionFile: null,
+			spawnedAt: 0, depth: 1, forked: false,
+		});
+		broker.onChildAsk("child-1", {
+			requestId: "r",
+			envelope: {
+				from: { agentId: "child-1", agentType: "worker", depth: 1 },
+				via: [],
+				asksUserDirectly: false,
+				ask: askOf([db]),
+			},
+			arrivedAt: Date.now(),
+			answer: () => {},
+		} as never);
+		const reference = broker.waitingQuestions[0]!.reference;
+
+		// Hold the screen with an ordinary ask, then queue the child's question.
+		const first = broker.ask(askOf([name]), ctx as never);
+		await new Promise((r) => setTimeout(r, 0));
+		const opening = broker.showWaiting(ctx as never);
+		broker.forgetChild("child-1");
+
+		terminal()({ outcome: "cancelled", answers: [] });
+		await first;
+		expect(await opening).toBe(true);
+		expect(bus.filter((e) => e.channel === ASK_OPEN).map((e) => (e.data as RemoteAsk).id)).not.toContain(reference);
+		expect(broker.waitingQuestions).toHaveLength(0);
+	});
+
+	it("closes the overlay when the model answers while the user is looking at it", async () => {
+		const { bus, broker, ctx, tf } = setup();
+		tf.children.add({
+			uuid: "child-1", parentUuid: "root", type: "worker", failed: false, sessionFile: null,
+			spawnedAt: 0, depth: 1, forked: false,
+		});
+		const answered: AskResult[] = [];
+		broker.onChildAsk("child-1", {
+			requestId: "r",
+			envelope: {
+				from: { agentId: "child-1", agentType: "worker", depth: 1 },
+				via: [],
+				asksUserDirectly: false,
+				ask: askOf([db]),
+			},
+			arrivedAt: Date.now(),
+			answer: (result: AskResult) => answered.push(result),
+		} as never);
+		const reference = broker.waitingQuestions[0]!.reference;
+		const opening = broker.showWaiting(ctx as never);
+		await new Promise((r) => setTimeout(r, 0));
+		const open = bus.filter((e) => e.channel === ASK_OPEN).at(-1)!.data as RemoteAsk;
+
+		expect(broker.answer(reference, [{ id: "db", value: "lite" }])).toBeNull();
+		expect(await opening).toBe(true);
+		expect(answered).toHaveLength(1);
+		expect(bus.filter((e) => e.channel === ASK_CLOSE).map((e) => e.data)).toEqual([
+			{ id: reference, outcome: "answered", by: "terminal" },
+		]);
+		expect(open.answer({ answers: [{ id: "db", values: ["pg"] }] })).toMatch(/already answered/);
+	});
+
+	it("closes a published waiting question when this agent stops without answering", async () => {
+		const { bus, broker, ctx, tf } = setup();
+		tf.children.add({
+			uuid: "child-1", parentUuid: "root", type: "worker", failed: false, sessionFile: null,
+			spawnedAt: 0, depth: 1, forked: false,
+		});
+		const answered: AskResult[] = [];
+		broker.onChildAsk("child-1", {
+			requestId: "r",
+			envelope: {
+				from: { agentId: "child-1", agentType: "worker", depth: 1 },
+				via: [],
+				asksUserDirectly: false,
+				ask: askOf([db]),
+			},
+			arrivedAt: Date.now(),
+			answer: (result: AskResult) => answered.push(result),
+		} as never);
+		const reference = broker.waitingQuestions[0]!.reference;
+		const opening = broker.showWaiting(ctx as never);
+		await new Promise((r) => setTimeout(r, 0));
+
+		broker.releaseAsUnattended();
+		expect(await opening).toBe(true);
+		expect(answered[0]!.outcome).toBe("unattended");
+		expect(bus.filter((e) => e.channel === ASK_CLOSE).map((e) => e.data)).toEqual([
+			{ id: reference, outcome: "unattended", by: "terminal" },
+		]);
+	});
+
+	it("drops a stopped child's waiting question instead of answering a dead child", async () => {
+		const { broker, ctx, tf } = setup();
+		tf.children.add({
+			uuid: "child-1", parentUuid: "root", type: "worker", failed: false, sessionFile: null,
+			spawnedAt: 0, depth: 1, forked: false,
+		});
+		const answered: AskResult[] = [];
+		broker.onChildAsk("child-1", {
+			requestId: "r",
+			envelope: {
+				from: { agentId: "child-1", agentType: "worker", depth: 1 },
+				via: [],
+				asksUserDirectly: false,
+				ask: askOf([db]),
+			},
+			arrivedAt: Date.now(),
+			answer: (result: AskResult) => answered.push(result),
+		} as never);
+		const reference = broker.waitingQuestions[0]!.reference;
+
+		broker.forgetChild("child-1");
+
+		expect(broker.waitingQuestions).toHaveLength(0);
+		expect(broker.answer(reference, [{ id: "db", value: "lite" }])).toMatch(/Nothing is waiting/);
+		expect(answered).toHaveLength(0);
+		expect(await broker.showWaiting(ctx as never)).toBe(false);
 	});
 
 	it("tells the remote when the terminal answered", async () => {

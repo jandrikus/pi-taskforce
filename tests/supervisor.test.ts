@@ -94,7 +94,7 @@ describe("goal-based delegation through a child process", () => {
 			};
 			const { run } = await supervisor.spawn({
 				definition, args: {}, goal: "Find authentication. Don't change files.",
-				controls: { fork: false, background: false, thinking: null },
+				controls: { fork: false },
 			}, child);
 			const outcome = await run.waitForEnd();
 			expect(outcome.failed).toBe(false);
@@ -156,7 +156,7 @@ describe("shared baseline on every launch path", () => {
 				const supervisor = new Supervisor(ctx, hooks);
 				const build = supervisor as unknown as { buildLaunchSpec: (...args: unknown[]) => { args: string[]; env: Record<string, string> } };
 				try {
-					const spec = build.buildLaunchSpec(definition, { controls: { fork, background: false, thinking: null } }, { ...ctx.self, uuid: "child", depth: 2 }, "task", resume ? "/tmp/child.jsonl" : undefined);
+					const spec = build.buildLaunchSpec(definition, { controls: { fork } }, { ...ctx.self, uuid: "child", depth: 2 }, "task", resume ? "/tmp/child.jsonl" : undefined);
 					expect(spec.args.filter((arg) => arg === extension)).toHaveLength(1);
 					expect(spec.args).toContain("--no-skills");
 					expect(spec.args).toContain("/skills/test/SKILL.md");
@@ -189,7 +189,7 @@ describe("§6 the launch facts", () => {
 			buildLaunchSpec: (...args: unknown[]) => { model: unknown; thinking: string | null };
 			buildTask: (...args: unknown[]) => string;
 		};
-		const controls = { fork: false, background: false, thinking: null };
+		const controls = { fork: false };
 		const launch = { model: { provider: "openai", id: "gpt-6.1-terra" }, thinking: "xhigh" };
 		try {
 			const spec = build.buildLaunchSpec(

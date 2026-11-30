@@ -35,8 +35,6 @@ import { CONSULT_ENV } from "../tools/consult.js";
 export interface SpawnControls {
 	advisor?: string;
 	fork: boolean;
-	background: boolean;
-	thinking: ThinkingLevel | null;
 }
 
 export interface SpawnRequest {
@@ -105,18 +103,9 @@ export interface SupervisorHooks {
 	hasChildren(): boolean;
 }
 
-/** §14. How a run ended, so the panel can say which of the two stops happened. */
-export interface EndedRun {
-	agentId: AgentId;
-	type: string;
-	how: string;
-	at: number;
-}
-
 export class Supervisor {
 	private readonly runs = new Map<AgentId, ChildRun>();
 	private readonly tempDirs: string[] = [];
-	private readonly ended: EndedRun[] = [];
 
 	constructor(
 		private context: SupervisorContext,
@@ -135,17 +124,6 @@ export class Supervisor {
 		return this.runs.get(agentId);
 	}
 
-	/** §14. The runs that have finished, most recent first. */
-	get endedRuns(): readonly EndedRun[] {
-		return [...this.ended].reverse();
-	}
-
-	private noteEnded(agentId: AgentId, type: string, outcome: RunOutcome): void {
-		const how = outcome.failed ? `failed: ${outcome.reason ?? "unknown"}` : (outcome.reason ?? "finished");
-		this.ended.push({ agentId, type, how, at: Date.now() });
-		if (this.ended.length > 20) this.ended.shift();
-	}
-
 	get liveRuns(): Array<{ agentId: AgentId; run: ChildRun }> {
 		return [...this.runs]
 			.filter(([, run]) => run.isRunning)
@@ -162,16 +140,6 @@ export class Supervisor {
 	contextUsageOf(agentId: AgentId): UsageReading | null {
 		const run = this.runs.get(agentId);
 		return run ? run.contextUsage : null;
-	}
-
-	/** §13. The questions waiting on this process right now, in arrival order. */
-	waitingAsks(): Array<{ agentId: AgentId; pending: PendingAsk }> {
-		const out: Array<{ agentId: AgentId; pending: PendingAsk }> = [];
-		for (const [agentId, run] of this.runs) {
-			const pending = run.pendingAsk;
-			if (pending) out.push({ agentId, pending });
-		}
-		return out.sort((a, b) => a.pending.arrivedAt - b.pending.arrivedAt);
 	}
 
 	// ------------------------------------------------------------- spawning
@@ -243,7 +211,7 @@ export class Supervisor {
 
 	async spawn(request: SpawnRequest, child: AgentRecord): Promise<{ run: ChildRun; task: string }> {
 		const definition = request.definition;
-		const launch = this.launchChoice(definition, request.controls);
+		const launch = this.launchChoice(definition, request.controls.fork);
 		const task = this.buildTask(definition, request, launch);
 		const spec = this.buildLaunchSpec(definition, request, child, task, undefined, launch);
 
@@ -254,7 +222,6 @@ export class Supervisor {
 			onAsk: (pending) => this.hooks.onAsk(child.uuid, pending),
 			onConsult: (q) => this.hooks.onConsult?.(child.uuid, q),
 			onEnd: (outcome) => {
-				this.noteEnded(child.uuid, definition.name, outcome);
 				this.hooks.recordFailed(child.uuid, outcome.failed);
 				this.hooks.onRunEnd(child.uuid, outcome);
 			},
@@ -310,8 +277,8 @@ export class Supervisor {
 
 		// §9. A restarted child is launched exactly as it was the first time, with
 		// its own session file reopened instead of a new one.
-		const controls = { fork: record.forked, background: true, thinking: null };
-		const launch = this.launchChoice(definition, controls);
+		const controls = { fork: record.forked };
+		const launch = this.launchChoice(definition, controls.fork);
 		const spec = this.buildLaunchSpec(
 			definition,
 			{ definition, args: {}, controls },
@@ -325,7 +292,6 @@ export class Supervisor {
 			onAsk: (pending) => this.hooks.onAsk(record.uuid, pending),
 			onConsult: (q) => this.hooks.onConsult?.(record.uuid, q),
 			onEnd: (outcome) => {
-				this.noteEnded(record.uuid, record.type ?? definition.name, outcome);
 				this.hooks.recordFailed(record.uuid, outcome.failed);
 				this.hooks.onRunEnd(record.uuid, outcome);
 			},
@@ -496,7 +462,7 @@ export class Supervisor {
 			// matches it fuzzily and never falls back to its own default model. A pinned
 			// model that does not resolve was reported at session start, and the child
 			// runs on its parent's model and thinking level instead.
-			const resolved = launch ?? this.launchChoice(definition, request.controls);
+			const resolved = launch ?? this.launchChoice(definition, request.controls.fork);
 			if (resolved) {
 				if (resolved.model) args.push("--provider", resolved.model.provider, "--model", resolved.model.id);
 				if (resolved.thinking) args.push("--thinking", resolved.thinking);
@@ -543,7 +509,7 @@ export class Supervisor {
 			env.PI_TASKFORCE_PROMPT = JSON.stringify(this.context.inheritedPrompt);
 		}
 
-		const resolved = launch ?? this.launchChoice(definition, request.controls);
+		const resolved = launch ?? this.launchChoice(definition, request.controls.fork);
 
 		return {
 			// The same pi this process is running, so a child cannot pick up a
@@ -565,11 +531,11 @@ export class Supervisor {
 	 * flags, the child's own prompt and the parent's report all name the same
 	 * thing. A forked child carries its parent's prompt and model, so it has none.
 	 */
-	private launchChoice(definition: AgentDefinition, controls: SpawnControls): LaunchChoice | null {
-		if (controls.fork) return null;
+	private launchChoice(definition: AgentDefinition, fork: boolean): LaunchChoice | null {
+		if (fork) return null;
 		return chooseLaunchModel(
 			definition.model,
-			controls.thinking ?? definition.thinking,
+			definition.thinking,
 			this.context.parentModel?.() ?? { model: null, thinking: null },
 			this.context.models?.() ?? null,
 		);

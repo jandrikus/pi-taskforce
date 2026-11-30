@@ -1,5 +1,5 @@
 /**
- * The text of the stats page. Pure: the same lines go to a scrollable panel or
+ * The text of the stats page. Pure: the same lines go to a scrollable view or
  * to a notification, so tests do not need a terminal.
  */
 

@@ -10,8 +10,6 @@ import { delegationProblem, type AgentDefinition } from "./definitions.js";
 import type { ChildRun, RunOutcome } from "./child.js";
 import type { AgentId, AgentRecord } from "./records.js";
 import type { ChildStatus, SpawnControls } from "./supervisor.js";
-import type { AskBroker } from "../ask/broker.js";
-import { describeQuestion } from "../ask/broker.js";
 import { isWorker } from "../tools/consult.js";
 import type { Taskforce } from "../runtime.js";
 import { continueMessage, describeLaunch } from "../prompts/index.js";
@@ -21,7 +19,7 @@ const REPORT_CAP = 40_000;
 
 export const REPORT_MESSAGE = "pi-taskforce-report";
 
-/** §10. What a parent is told about when a background report reaches it. */
+/** §10. What a parent is told about when a report reaches it. */
 const REPORT_TIMING =
 	"Its report arrives as a message once it finishes and your current turn has ended. While you keep " +
 	"calling tools the report waits, so do not poll or sleep for it: end your turn if there is nothing else to do.";
@@ -39,7 +37,6 @@ export class Orchestration {
 	constructor(
 		private readonly pi: ExtensionAPI,
 		private readonly tf: Taskforce,
-		private readonly broker: AskBroker,
 		private readonly onChange: () => void,
 	) {}
 
@@ -51,12 +48,7 @@ export class Orchestration {
 
 	// ------------------------------------------------------------- spawning
 
-	async spawn(
-		definition: AgentDefinition,
-		goal: string,
-		controls: SpawnControls,
-		signal?: AbortSignal,
-	): Promise<string> {
+	async spawn(definition: AgentDefinition, goal: string, controls: SpawnControls): Promise<string> {
 		const refusal = this.supervisor.checkSpawnable(definition.name);
 		if (refusal) return refusal;
 
@@ -82,9 +74,6 @@ export class Orchestration {
 			forked: controls.fork,
 		};
 
-		// §13. A foreground run's first question comes back in this call's result.
-		if (!controls.background) this.broker.expectForegroundQuestion(child.uuid);
-
 		const { run } = await this.supervisor.spawn({ definition, goal, args: {}, controls }, child);
 		this.onChange();
 
@@ -101,44 +90,13 @@ export class Orchestration {
 					`were not loaded into it: ${unresolved.join(", ")}.`
 				: null;
 
-		if (controls.background) {
-			this.deliverLater(child, definition, run);
-			return [
-				`Started ${definition.name} in the background, as \`${child.uuid}\`${onLaunch}.`,
-				address,
-				REPORT_TIMING,
-				missing,
-			]
-				.filter(Boolean)
-				.join("\n\n");
-		}
-
-		// §7. A foreground run that asks a question hands the turn back at that
-		// moment, and so does an interrupt; either way the child carries on in the
-		// background and its report arrives later.
-		const handedBack = await Promise.race([
-			run.waitForEnd().then((outcome) => ({ kind: "end" as const, outcome })),
-			waitForFirstAsk(run).then(() => ({ kind: "ask" as const })),
-			waitForAbort(signal).then(() => ({ kind: "interrupted" as const })),
-		]);
-
-		if (handedBack.kind !== "end") {
-			this.deliverLater(child, definition, run);
-			if (handedBack.kind === "ask") {
-				const waiting = this.broker.waitingFor(child.uuid);
-				return [
-					`${definition.name} \`${child.uuid}\`${onLaunch} has asked a question, so this call hands the ` +
-						"turn back and the run carries on in the background. " + REPORT_TIMING,
-					waiting ? describeQuestion(waiting) : "The question is being put to whoever can answer it.",
-				].join("\n\n");
-			}
-			return [
-				`${definition.name} \`${child.uuid}\`${onLaunch} is now running in the background and carries on.`,
-				REPORT_TIMING,
-			].join("\n\n");
-		}
-
-		return [this.buildReport(child, definition, handedBack.outcome, launch), missing]
+		this.deliverLater(child, definition, run);
+		return [
+			`Started ${definition.name} as \`${child.uuid}\`${onLaunch}.`,
+			address,
+			REPORT_TIMING,
+			missing,
+		]
 			.filter(Boolean)
 			.join("\n\n");
 	}
@@ -153,8 +111,8 @@ export class Orchestration {
 	}
 
 	/**
-	 * §10. A background report waits for the parent's current run to finish and
-	 * never cuts into it; when the parent is idle, it starts a turn.
+	 * §10. A report waits for the parent's current run to finish and never cuts
+	 * into it; when the parent is idle, it starts a turn.
 	 */
 	private deliverReport(
 		child: AgentRecord,
@@ -314,7 +272,7 @@ export class Orchestration {
 			return `That message could not be delivered: ${result.error ?? "the subagent could not be started"}.`;
 		}
 		if (result.restarted) {
-			// The restarted run reports back like a background spawn does.
+			// The restarted run reports back like a fresh spawn does.
 			const run = this.supervisor.runFor(child.uuid);
 			if (run && definition) this.deliverLater(child, definition, run);
 			const launch = run ? describeLaunch(run.model, run.thinking) : null;
@@ -344,18 +302,4 @@ function cut(body: string): string {
 		"[The report was cut here, so whatever came after is missing. The subagent is idle, not gone: " +
 		"message it with messageSubagent and ask for the rest.]"
 	);
-}
-
-function waitForAbort(signal: AbortSignal | undefined): Promise<void> {
-	if (!signal) return new Promise<void>(() => {});
-	if (signal.aborted) return Promise.resolve();
-	return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-}
-
-async function waitForFirstAsk(run: { hasOpenQuestion: boolean; isRunning: boolean }): Promise<void> {
-	for (;;) {
-		if (run.hasOpenQuestion) return;
-		if (!run.isRunning) return new Promise<void>(() => {});
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
 }

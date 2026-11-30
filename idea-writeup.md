@@ -49,7 +49,7 @@ Rationale sub-bullets carry no marker and assert nothing on their own.
 ```json
 {
   "todos": { "enabled": true, "widget": true, "dir": "" },
-  "subagents": { "enabled": true, "maxDepth": 3, "maxRunning": 8, "silenceTimeoutMs": 600000, "panelKey": 1, "agentDirs": [], "sharedExtensions": [], "sharedTools": [] },
+  "subagents": { "enabled": true, "maxDepth": 3, "maxRunning": 8, "silenceTimeoutMs": 600000, "agentDirs": [], "sharedExtensions": [], "sharedTools": [] },
   "ask": { "enabled": true, "notify": true }
 }
 ```
@@ -61,7 +61,6 @@ Rationale sub-bullets carry no marker and assert nothing on their own.
 - (mechanic) `subagents.maxDepth` limits nesting, the root counting as one, so the default is the root plus two levels of children.
 - (mechanic) `subagents.maxRunning` is how many children one agent may have running at once, from 1 to 64. A child follows its root's value.
 - (mechanic) `subagents.silenceTimeoutMs` is how long a child may send nothing mid-run before it is stopped as stuck. It is floored at ten seconds.
-- (mechanic) `subagents.panelKey` is the number key that opens the subagent panel with Alt.
 - (mechanic) `subagents.agentDirs` lists more folders of agent definitions (§6). Entries must be absolute or start with `~/`; others are dropped.
 - (rule) `subagents.agentDirs` is read from the global file only. A project file that sets it is ignored for that key.
   - Rationale: a definition can load an extension into a child, so which folders hold definitions is the user's choice.
@@ -143,7 +142,7 @@ Rationale sub-bullets carry no marker and assert nothing on their own.
 - (rule) In an untrusted project, an `extensions` entry that names a file relative to the project, or a bare name in `<project>/.pi/extensions`, does not resolve. An absolute path, a `~/` path and the user's own extension folders always do.
 - (mechanic) Only `.yml` and `.yaml` files are read, and a symlink that resolves to a file is read like a file.
   - Rationale: agent files are routinely symlinked in from a dotfiles repository.
-- (mechanic) A file that does not parse is skipped and listed in the subagent panel with its reason. The other agents load.
+- (mechanic) A file that does not parse is skipped, and the other agents load.
 - (mechanic) `enabled: false` switches an agent off, so a project can disable a global one.
 - (mechanic) A built-in `general` type exists without YAML, and YAML can override or disable it.
 - (rule) `name` must be letters, digits, `-` and `_`, starting with a letter or a digit.
@@ -168,21 +167,18 @@ The fields:
 - (mechanic) `includeParentAppendSystemPrompt` forwards the parent's appended prompt, default true.
 - (mechanic) `piDocs` keeps pi's documentation block in the child's prompt, default false.
   - Rationale: most agents never touch pi itself, and the block costs tokens in every child.
-- (mechanic) `fork`, `background` and `thinking` are the defaults for the three controls of §7.
+- (mechanic) `fork` is the default for the fork control of §7.
 - (mechanic) `subagents` lists the types this agent may spawn. Absent means all of them, and `subagents: none` means none.
   - Rationale: an empty list is not used for this, because `tools: []` already means unrestricted.
 - (mechanic) `silenceTimeoutMs` and `timeoutMs` override the watchdogs for that agent. `timeoutMs` defaults to 0, no wall-clock limit.
 
 ## 7. Spawning a subagent
 
-- (mechanic) One tool, `subagent({ type, goal, background, fork, thinking })`, starts every type.
+- (mechanic) One tool, `subagent({ type, goal, fork })`, starts every type.
 - (mechanic) Only `goal` is required, and `type` defaults to `general`.
-- (mechanic) Omitted controls use the type's defaults.
-- (mechanic) `background: false` blocks and returns the child's report as that call's result.
-- (mechanic) `background: true` returns at once, and the report arrives later as a message (§10).
+- (mechanic) An omitted fork control uses the type's default.
 - (mechanic) `fork: true` starts the child from a copy of the parent's conversation.
   It copies the conversation and nothing else: the child has no children of its own.
-- (mechanic) `thinking` is one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 - (rule) A spawn past the depth limit is refused, with the caller's depth, the child's and the maximum.
 - (rule) A spawn of a type the caller's `subagents` field does not allow is refused, naming the allowed types.
 - (mechanic) An agent that may spawn nothing, or that sits at the maximum depth, is not given `subagent` at all, unless it is a forked child (§8).
@@ -190,10 +186,7 @@ The fields:
   - Rationale: depth bounds the tree's height, not its width, and a model in a loop can start processes and spend money faster than any watchdog notices.
 - (mechanic) The child's record is written before its process starts (§9).
 - (mechanic) A spawn's result gives the child's uuid and the tools that address it.
-- (mechanic) A background spawn's result says the report arrives as a message, that the parent may keep working or end its turn, and that there is no need to poll.
-- (mechanic) A foreground child that asks a question hands the turn back at that moment: the call returns the question, and the child carries on in the background.
-  - Rationale: answering needs a turn, and a turn cannot start while the call is still open.
-- (mechanic) When the user interrupts the parent during a foreground spawn, the child carries on in the background.
+- (mechanic) A spawn's result says the report arrives as a message, that the parent may keep working or end its turn, and that there is no need to poll.
 
 ## 8. How a subagent process runs
 
@@ -223,8 +216,8 @@ The fields:
 - (mechanic) A child writes its transcript into `subagents/<parent session>/` beside its parent's session file, one folder per parent session, and the parent records the path the moment the child reports it.
   - Rationale: pi's session list does not recurse, so subagent transcripts stay out of it, and a recorded path is what lets a child be restarted later.
 - (mechanic) pi's own retry of transient provider errors is switched on in the child.
-- (mechanic) A child that settles with no background children of its own shuts its process down. That exit is the normal end of its run.
-- (mechanic) A child with background children stays up when it settles, and their reports wake it.
+- (mechanic) A child that settles with no running children of its own shuts its process down. That exit is the normal end of its run.
+- (mechanic) A child with running children stays up when it settles, and their reports wake it.
 - (mechanic) An exit in the middle of a run is a failure. An exit after the child settled is a finish, unless its last model call failed.
 - (mechanic) A stop is not a failure. The report says the run was stopped and why.
 - (mechanic) A child that sends nothing for longer than its silence timeout is stopped and reported as failed.
@@ -271,7 +264,7 @@ The fields:
 - (mechanic) A failed run's report gives the reason, the context use, and the tail of the child's stderr.
 - (mechanic) A run that wrote nothing says so, and tells the parent to ask the child or close it.
 - (mechanic) A report longer than the cap is cut, and the cut says the child is idle, not gone, so the parent can ask for the rest.
-- (mechanic) A background report is delivered as a follow-up: it waits for the parent's current run to finish and never cuts into it. When the parent is idle, it starts a turn.
+- (mechanic) A report is delivered as a follow-up: it waits for the parent's current run to finish and never cuts into it. When the parent is idle, it starts a turn.
   - Rationale: the previous version steered reports into the parent mid-run, which interrupted the user's conversation with the root.
 - (mechanic) A child is never reminded of anything when it stops.
 - (expectation) A child that stops with work undone says so in its last message.
@@ -279,7 +272,6 @@ The fields:
 ## 11. Stopping
 
 - (mechanic) `/subagents stop` and `Alt+S` stop every child of this session.
-- (mechanic) The subagent panel stops one selected run, or all of them.
 - (mechanic) A stopped child is idle and can be woken by messaging it.
 - (mechanic) When pi itself is killed, every child is idle when the session resumes. Nothing restarts until the parent messages it.
 - (expectation) A parent that no longer needs a child closes it.
@@ -328,18 +320,17 @@ The fields:
   The parent can answer it with `answer_subagent`, ask the user itself with `ask`, or work until it knows.
 - (mechanic) The parent is given the question with a reference, the question ids and options, and an example call built from the real ids.
   - Rationale: a placeholder id in an example gets copied as the answer.
-- (mechanic) A question from a foreground child comes back as that `subagent` call's result.
-- (mechanic) A question from a background child is delivered as a follow-up, like a report: it never cuts into a run, and starts a turn when the parent is idle.
+- (mechanic) A question from a child is delivered as a follow-up, like a report: it never cuts into a run, and starts a turn when the parent is idle.
 - (rule) `answer_subagent` refuses a reference nothing is waiting on and lists what is waiting.
 - (rule) It refuses a call with no answers, and one that leaves a required question unanswered.
 - (mechanic) Only a multiselect answer is split on commas. In any other answer a comma is part of the text.
 - (mechanic) Nothing reminds a parent of a question it has not answered, and nothing cancels the question on a budget.
   - Rationale: the reminders forced the root back to work when it had stopped to talk to the user.
 - (mechanic) A root that stops with a child's question open leaves it waiting.
-  The status line counts waiting questions, and the user can answer one from the subagent panel.
+  The status line counts waiting questions, and `/questions` or `Alt+Q` opens one to answer, including a child's waiting question that is not open or recovered.
 - (mechanic) A subagent that stops with its own child's question open answers it as unattended, so that child proceeds on its own judgment.
   - Rationale: nobody else can reach that question, and a child left waiting would hang with its watchdogs frozen.
-- (mechanic) A question whose child run has ended is released. A question whose session is shutting down is answered as cancelled.
+- (mechanic) A question whose child run has ended is dropped, so it cannot be answered into a dead child. A question whose session is shutting down is answered as cancelled.
 - (mechanic) Every exchange a parent handled is recorded in its session as an entry, with who asked, what, how it was answered and how long it waited. The entry never enters the model's context.
 
 ## 14. Surfaces
@@ -350,14 +341,12 @@ The fields:
   - Rationale: silence otherwise reads as stuck.
 - (mechanic) The widget disappears when no child runs.
 - (mechanic) The status line counts child questions waiting on the user.
-- (mechanic) The subagent panel lists waiting questions, runs in flight, recently finished runs, the configured agent types, and agent files that failed to load.
-- (mechanic) From the panel the user can stop the selected run, stop all of them, or answer the first waiting question.
-- (mechanic) The extension posts no notifications at session start, except for a settings or agent problem the user has to fix.
+- (mechanic) The extension posts no notifications at session start, except for a settings or agent problem the user has to fix, including an agent file that did not parse, named with its path and reason.
 
 ## 15. What the agent reads
 
 - (mechanic) The root agent's prompt carries the TODO block of §5 while TODO lists are on.
-- (mechanic) An agent that may spawn carries a subagents block: what `subagent` does, when delegation pays and when to keep work in one loop, the three controls, and how to follow up, steer and close.
+- (mechanic) An agent that may spawn carries a subagents block: what `subagent` does, when delegation pays and when to keep work in one loop, the fork control, and how to follow up, steer and close.
 - (mechanic) A subagent's prompt ends with a block naming its parent's uuid and saying its final message is its report, the only part of its work the parent reads.
 - (mechanic) An isolated agent at the maximum depth is told it does the work itself.
 - (mechanic) The block most likely to differ between two runs of the same agent is appended last, to keep the longest identical prefix for the cache.
@@ -367,8 +356,8 @@ The fields:
 ## 16. Commands and keys
 
 - (mechanic) `/todos` prints the project's lists (§5).
-- (mechanic) `/subagents` opens the subagent panel, and `/subagents stop` stops every child.
-- (mechanic) `Alt+<panelKey>` opens the panel, `Alt+S` stops every child, `Ctrl+Shift+T` toggles the TODO widget.
+- (mechanic) `/subagents stop` stops every child; any other `/subagents` argument only prints its usage.
+- (mechanic) `Alt+S` stops every child, and `Ctrl+Shift+T` toggles the TODO widget.
 
 ## 17. Assumptions
 

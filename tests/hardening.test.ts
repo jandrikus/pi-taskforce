@@ -374,7 +374,7 @@ describe("§8 what a child is started with", () => {
 				spawnedAt: 0, depth: 2, forked: options.fork,
 			};
 			const { run } = await supervisor.spawn(
-				{ definition, args: {}, goal: "look", controls: { fork: options.fork, background: false, thinking: null } },
+				{ definition, args: {}, goal: "look", controls: { fork: options.fork } },
 				child,
 			);
 			const outcome = await run.waitForEnd();
