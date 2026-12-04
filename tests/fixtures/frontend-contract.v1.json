@@ -1,0 +1,75 @@
+{
+  "v": 1,
+  "description": "pi-taskforce optional frontend contract, version 1.ask:open/ask:close are the existing RemoteAsk/AskClosed shapes and are reused unchanged; answer() is an in-process callback and is never serialized.",
+  "channels": {
+    "taskforce:frontend:register": {
+      "direction": "adapter -> producer",
+      "example": {
+        "v": 1,
+        "frontendId": "rune-1",
+        "sessionId": "01J00000000000000000000000",
+        "capabilities": ["ask", "transcript"]
+      }
+    },
+    "taskforce:frontend:registered": {
+      "direction": "producer -> adapter",
+      "example": {
+        "v": 1,
+        "frontendId": "rune-1",
+        "sessionId": "01J00000000000000000000000",
+        "capabilities": ["ask", "transcript"]
+      }
+    },
+    "taskforce:frontend:unregister": {
+      "direction": "adapter -> producer",
+      "example": {
+        "v": 1,
+        "frontendId": "rune-1",
+        "sessionId": "01J00000000000000000000000",
+        "reason": "shutdown"
+      }
+    },
+    "taskforce:frontend:withdraw": {
+      "direction": "producer -> adapter",
+      "example": {
+        "v": 1,
+        "frontendId": "rune-1",
+        "sessionId": "01J00000000000000000000000",
+        "askIds": ["ask-1"]
+      }
+    },
+    "taskforce:frontend:transcript:request": {
+      "direction": "adapter -> producer",
+      "example": {
+        "v": 1,
+        "frontendId": "rune-1",
+        "sessionId": "01J00000000000000000000000",
+        "requestId": "rune-transcript-1",
+        "agentId": "agent-1"
+      }
+    },
+    "taskforce:frontend:transcript:response": {
+      "direction": "producer -> adapter",
+      "example": {
+        "v": 1,
+        "frontendId": "rune-1",
+        "sessionId": "01J00000000000000000000000",
+        "requestId": "rune-transcript-1",
+        "agentId": "agent-1",
+        "ok": true,
+        "rows": [
+          { "role": "user", "text": "Do the task." },
+          { "role": "assistant", "name": "read", "text": "" },
+          { "role": "assistant", "text": "Done." }
+        ],
+        "truncated": false
+      }
+    }
+  },
+  "bounds": {
+    "transcriptFileBytes": 33554432,
+    "transcriptRows": 200,
+    "transcriptRowChars": 8000,
+    "transcriptAggregateBytes": 524288
+  }
+}

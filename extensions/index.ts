@@ -20,6 +20,8 @@ import { Orchestration, REPORT_MESSAGE } from "./agents/orchestration.js";
 import { type ModelChoice, modelProblems, type ModelLookup } from "./agents/models.js";
 import { projectConfigFiles } from "./config/trust.js";
 import { CostFeature } from "./costs/feature.js";
+import { FrontendFeature } from "./frontend/feature.js";
+import { FrontendHost } from "./frontend/host.js";
 import { StatsFeature } from "./stats/feature.js";
 import { ObserveFeature } from "./observe/feature.js";
 import { CHILD_ENTRY } from "./agents/records.js";
@@ -69,6 +71,9 @@ export default function (pi: ExtensionAPI) {
 	// §9. A read-only view of this process's subagents for Pilot. It reads the
 	// same runs and records; it cannot start, stop, steer or answer anything.
 	const observe = new ObserveFeature({ tf });
+	// §16. An optional frontend opts in on the bus; the producer never assumes it.
+	const frontendHost = new FrontendHost(pi);
+	const frontend = new FrontendFeature({ tf, host: frontendHost });
 
 	// Every surface update goes through here. A context that has been replaced or
 	// torn down is not drawn on: pi throws on a stale one, and a widget that cannot
@@ -98,7 +103,7 @@ export default function (pi: ExtensionAPI) {
 			);
 		},
 		onChange: () => onChange(),
-	});
+	}, frontendHost);
 
 	const orchestration = new Orchestration(pi, tf, onChange);
 
@@ -139,6 +144,8 @@ export default function (pi: ExtensionAPI) {
 	// Before any session starts, so a request cannot race the listener's setup.
 	stats?.start(pi);
 	observe?.start(pi);
+	frontendHost.start();
+	frontend.start(pi);
 
 	// §13. The record of every exchange: an entry, not a message, so it never
 	// enters the context the model reads.
@@ -163,6 +170,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (event, ctx) => {
 		ctxRef = ctx;
+		broker.beginSession();
 		broker.useContext(ctx);
 		if (!tf.isRoot) {
 			const active = new Set(pi.getActiveTools());
@@ -213,6 +221,10 @@ export default function (pi: ExtensionAPI) {
 		tf.bindSession(ctx.sessionManager.getSessionId() ?? null, ctx.sessionManager.getSessionFile() ?? null);
 		// §9. The children this agent can address are read from its own branch.
 		tf.children.load(ctx.sessionManager.getBranch());
+		// §16. The frontend is bound only after this session's own identity and
+		// child records are known, so a transcript lookup cannot precede them.
+		frontendHost.bind(ctx.sessionManager.getSessionId() ?? null);
+		frontend.bind(ctx);
 		// §12. A question an earlier process asked and never finished is offered
 		// again, with the draft it had. The widget and the phone bridge are the same
 		// ones a live ask uses; only the delivery differs.
@@ -297,6 +309,10 @@ export default function (pi: ExtensionAPI) {
 		costs?.dispose();
 		stats?.dispose();
 		observe?.dispose();
+		// §16. A session going away never turns a pending grouped ask into dialogs.
+		broker.beginShutdown();
+		frontend.dispose();
+		frontendHost.dispose();
 		// §12. The last draft reaches the session before it can no longer be
 		// written. A graceful close loses no typing; an abrupt kill loses at most
 		// the last second of it.

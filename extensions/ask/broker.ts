@@ -13,6 +13,8 @@ import type { OverlayHandle } from "@earendil-works/pi-tui";
 
 import type { PendingAsk } from "../agents/child.js";
 import type { AgentId } from "../agents/records.js";
+import { FRONTEND_WITHDRAW, type FrontendWithdraw } from "../frontend/contract.js";
+import type { FrontendHost, FrontendLoss } from "../frontend/host.js";
 import type { Taskforce } from "../runtime.js";
 import { type AskEnvelope, CANCELLED_RESULT, UNATTENDED_RESULT, decodeAskResult, encodeAsk } from "./protocol.js";
 import type { Ask, AskResult, Question } from "./schema.js";
@@ -89,6 +91,16 @@ interface OpenAsk {
 	withdrawn: boolean;
 	/** The run was aborted; the pending journal and the question stay. */
 	suspended: boolean;
+	/** This ask is published over the frontend bus, not through a TUI overlay. */
+	headless: boolean;
+	/** The adapter instance this ask is currently published to. */
+	frontendId: string | null;
+	/** Re-publishes the same ask to a replacement registration. */
+	republish: ((frontendId: string) => void) | null;
+	/** Drops the presentation without claiming an outcome. */
+	withdraw: (() => void) | null;
+	/** Stops waiting for the frontend so the same ask can use the dialogs. */
+	fallback: (() => void) | null;
 }
 
 /** A question from an earlier process that is readable, answerable and not live. */
@@ -189,12 +201,30 @@ export class AskBroker {
 	/** Old journals whose draft is preserved but cannot be linked to a call. */
 	legacyCount = 0;
 	private ctx: ExtensionContext | null = null;
+	/** The session is going away: never re-route a pending ask into dialogs. */
+	private shuttingDown = false;
 
 	constructor(
 		private readonly pi: ExtensionAPI,
 		private readonly tf: Taskforce,
 		private readonly hooks: BrokerHooks,
-	) {}
+		private readonly frontend: FrontendHost | null = null,
+	) {
+		if (this.frontend) {
+			this.frontend.onRegistered((registration) => this.frontendRegistered(registration.frontendId));
+			this.frontend.onLost((loss) => this.frontendLost(loss));
+		}
+	}
+
+	/** Called before a session shutdown settles its open questions. */
+	beginShutdown(): void {
+		this.shuttingDown = true;
+	}
+
+	/** A new session in the same process may use the dialog fallback again. */
+	beginSession(): void {
+		this.shuttingDown = false;
+	}
 
 	useContext(ctx: ExtensionContext): void {
 		this.ctx = ctx;
@@ -1930,6 +1960,14 @@ export class AskBroker {
 			entry.resolve(CANCELLED_RESULT);
 			this.record(entry, `cancelled: ${reason}`);
 		}
+		// A grouped ask has no overlay whose teardown would resolve it. Suspend it
+		// so it stays in the journal for the next process, settle it here exactly
+		// once, and never re-route it into dialogs.
+		for (const open of [...this.open.values()]) {
+			if (!open.headless) continue;
+			open.suspended = true;
+			this.dismissOpen(open.id, "cancelled");
+		}
 	}
 
 	// ------------------------------------------------------------- rendering
@@ -2012,6 +2050,11 @@ export class AskBroker {
 			close: null,
 			withdrawn: false,
 			suspended: false,
+			headless: false,
+			frontendId: null,
+			republish: null,
+			withdraw: null,
+			fallback: null,
 		};
 		this.open.set(id, open);
 		this.queuedRenders++;
@@ -2028,9 +2071,20 @@ export class AskBroker {
 				return CANCELLED_RESULT;
 			}
 			if (ctx.mode !== "tui") {
+				// §16. A registered frontend gets the grouped ask, with the broker's own
+				// answer callback as the only settlement path. Without one, the RPC
+				// dialogs stay exactly as they were.
+				if (this.frontend?.allows(open.sessionId, "ask")) {
+					const grouped = await this.renderHeadless(envelope, ctx, id, open);
+					if (!("lost" in grouped)) return grouped.result;
+					// The frontend went away without answering. On a real shutdown the
+					// pending ask is cancelled below, not turned into dialogs.
+					if (this.shuttingDown) return CANCELLED_RESULT;
+					if (this.open.get(id) === open) this.open.delete(id);
+				}
 				const result = await runDialogs(ctx.ui, envelope.ask);
+				if (this.open.get(id) === open) this.open.delete(id);
 				if (this.tf.isRoot) this.writeDone(id, result.outcome === "answered" ? "answered" : "cancelled");
-				this.open.delete(id);
 				return result;
 			}
 			let published = false;
@@ -2139,6 +2193,144 @@ export class AskBroker {
 			// A queued ask's header counts the ones behind it, so it redraws as they go.
 			this.hooks.onChange();
 		});
+	}
+
+	/**
+	 * §16. One grouped ask over the frontend bus, with no overlay and no dialogs.
+	 * The adapter answers through the same `RemoteAsk.answer` the TUI phone bridge
+	 * uses, so validation, journal, canonical delivery and exactly-once settlement
+	 * all stay in this one place.
+	 */
+	private renderHeadless(
+		envelope: AskEnvelope,
+		_ctx: ExtensionContext,
+		id: string,
+		open: OpenAsk,
+	): Promise<{ result: AskResult } | { lost: true }> {
+		const sessionId = open.sessionId;
+		const attribution = open.attribution;
+		const at = Date.now();
+		return new Promise((resolve) => {
+			let closed = false;
+			let publication: { frontendId: string; remote: RemoteAsk } | null = null;
+
+			const settle = (result: AskResult, by: AskClosed["by"]): string | null => {
+				if (closed) return "This ask was already answered.";
+				const error = this.writeLiveResult(id, result, by, open);
+				if (error) return error;
+				closed = true;
+				const published = publication;
+				publication = null;
+				if (published) this.emit(ASK_CLOSE, { id, outcome: result.outcome, by } satisfies AskClosed);
+				if (this.open.get(id) === open) this.open.delete(id);
+				resolve({ result });
+				this.hooks.onChange();
+				return null;
+			};
+
+			const publish = (frontendId: string): void => {
+				if (closed) return;
+				const remote: RemoteAsk = {
+					id,
+					ask: envelope.ask,
+					from: attribution,
+					at,
+					answer: (input) => {
+						if (closed) return "This ask was already answered.";
+						// A callback held by a replaced or unregistered adapter cannot settle
+						// the question; only the current registration may.
+						if (!this.frontend?.matches(sessionId, frontendId)) {
+							return "This question view is no longer attached.";
+						}
+						const result = normalizeRemoteAnswer(envelope.ask, input);
+						if (typeof result === "string") return result;
+						const error = settle(result, "remote");
+						if (error) return error;
+						return result.outcome === "cancelled" ? null : { pending: this.liveStatus(id) };
+					},
+				};
+				publication = { frontendId, remote };
+				open.frontendId = frontendId;
+				this.emit(ASK_OPEN, remote);
+			};
+
+			open.headless = true;
+			open.republish = (frontendId) => publish(frontendId);
+			open.withdraw = () => {
+				if (!publication) return;
+				const frontendId = publication.frontendId;
+				publication = null;
+				const payload: FrontendWithdraw = { v: 1, frontendId, sessionId: sessionId ?? "", askIds: [id] };
+				this.emit(FRONTEND_WITHDRAW, payload);
+			};
+			open.fallback = () => {
+				if (closed) return;
+				closed = true;
+				open.withdraw?.();
+				if (this.open.get(id) === open) this.open.delete(id);
+				resolve({ lost: true });
+				this.hooks.onChange();
+			};
+			open.close = (result, by = "terminal") => {
+				void settle(result, by);
+			};
+
+			const frontendId = this.frontend?.currentFor(sessionId)?.frontendId ?? null;
+			if (!frontendId) {
+				open.fallback();
+				return;
+			}
+			publish(frontendId);
+		});
+	}
+
+	/** A live ask's result written exactly once, or left pending when suspended. */
+	private writeLiveResult(id: string, result: AskResult, by: AskClosed["by"], open: OpenAsk): string | null {
+		// A suspended ask stays pending: the journal entry and the question are
+		// what the next process restores. No DONE marker may claim otherwise.
+		if (open.suspended) return null;
+		if (!this.tf.isRoot) {
+			this.saveChildSubmission(id, result, by);
+			this.writeDone(id, result.outcome === "answered" ? "answered" : "cancelled");
+			return null;
+		}
+		const error = this.saveLiveSubmission(id, result, by);
+		if (error) return error;
+		this.writeDone(id, result.outcome === "answered" ? "answered" : "cancelled");
+		return null;
+	}
+
+	/** A replacement registration gets every waiting grouped ask again, same ids. */
+	private frontendRegistered(frontendId: string): void {
+		for (const open of this.open.values()) {
+			if (!open.headless || open.frontendId === frontendId) continue;
+			open.republish?.(frontendId);
+		}
+	}
+
+	/**
+	 * A replaced adapter only loses its presentation; the ask stays pending and
+	 * the replacement re-publishes it. A removed adapter (other than on shutdown)
+	 * hands the same ask back to the normal RPC dialogs exactly once.
+	 */
+	private frontendLost(loss: FrontendLoss): void {
+		for (const open of [...this.open.values()]) {
+			if (!open.headless || open.frontendId !== loss.frontendId) continue;
+			open.withdraw?.();
+			if (loss.reason === "replaced") {
+				open.frontendId = null;
+				continue;
+			}
+			// A session that changed or went away cannot answer dialogs. Suspend it
+			// so the pending entry survives for the next process, then settle it once.
+			if (loss.reason === "session") {
+				open.suspended = true;
+				open.close?.({ outcome: "cancelled", answers: [] }, "terminal");
+				continue;
+			}
+			if (loss.reason === "unregistered" && loss.unregisterReason === "shutdown") continue;
+			open.fallback?.();
+		}
 	}
 
 	private emit(channel: string, data: unknown): void {
