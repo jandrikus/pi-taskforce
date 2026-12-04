@@ -128,6 +128,106 @@ function register(send: (channel: string, data: unknown) => void, frontendId = "
 	send(FRONTEND_REGISTER, { v: FRONTEND_VERSION, frontendId, sessionId, capabilities });
 }
 
+/** One persisted pending ask on this session's active branch, restored in RPC mode. */
+function recoveredHarness(options: { submitted?: boolean; deferMessages?: boolean } = {}) {
+	const { events, sent, send } = bus();
+	const manager = SessionManager.inMemory(tempDir(), { id: sessionId });
+	manager.appendMessage({ role: "user", content: "Start the recovered task.", timestamp: Date.now() } as never);
+	manager.appendMessage({
+		role: "assistant",
+		content: [
+			{
+				type: "toolCall",
+				id: "call-recovered",
+				name: "ask",
+				arguments: { context: "Recovered", questions: ask.questions },
+			},
+		],
+		api: "probe-api",
+		provider: "synthetic",
+		model: "fake-1",
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		stopReason: "toolUse",
+		timestamp: Date.now(),
+	} as never);
+	const assistantEntryId = manager.getBranch().at(-1)?.id ?? null;
+	manager.appendCustomEntry(PENDING_ENTRY, {
+		v: 2,
+		id: "ask-recovered",
+		sessionId,
+		createdAt: Date.now(),
+		ask,
+		from: { agentId: sessionId, agentType: "root", depth: 0 },
+		via: [],
+		attribution: null,
+		toolCallId: "call-recovered",
+		assistantEntryId,
+	});
+	if (options.submitted) {
+		manager.appendCustomEntry(SUBMIT_ENTRY, {
+			v: 2,
+			id: "ask-recovered",
+			at: Date.now(),
+			by: "remote",
+			sessionId,
+			submitId: "saved-submit",
+			result: {
+				outcome: "answered",
+				answers: [{ id: "db", values: ["pg"], labels: ["PostgreSQL"], typed: false, note: null, omitted: false }],
+			},
+		});
+	}
+
+	const entries: Array<{ type: string; data: any }> = [];
+	const pi = {
+		events,
+		appendEntry: (type: string, data?: unknown) => {
+			entries.push({ type, data: data as never });
+			manager.appendCustomEntry(type, data);
+		},
+		sendMessage: (message: any) => {
+			entries.push({ type: message.customType, data: message.details });
+			if (!options.deferMessages) {
+				manager.appendCustomMessageEntry(message.customType, message.content, message.display ?? true, message.details);
+			}
+		},
+	};
+	const tf = {
+		self: { uuid: sessionId, type: "root" },
+		isRoot: true,
+		asksUserDirectly: true,
+		depth: 0,
+		settings: { ask: { notify: false } },
+		children: new ChildRecords(() => {}),
+	} as unknown as Taskforce;
+	const host = new FrontendHost(pi as never);
+	const broker = new AskBroker(pi as never, tf, { wake: () => {}, onChange: () => {} }, host);
+	host.start();
+	host.bind(sessionId);
+	let currentSession: string | null = sessionId;
+	const ctx = {
+		hasUI: true,
+		mode: "rpc",
+		ui: { select: async () => undefined, input: async () => undefined },
+		sessionManager: { getSessionId: () => currentSession, getBranch: () => manager.getBranch() },
+		isIdle: () => true,
+		hasPendingMessages: () => false,
+	};
+	broker.useContext(ctx as never);
+	const recovered = broker.restore(ctx as never);
+	return {
+		broker,
+		sent,
+		send,
+		entries,
+		recovered,
+		branch: () => manager.getBranch(),
+		setSession: (id: string | null) => {
+			currentSession = id;
+		},
+	};
+}
+
 describe("§16 frontend registration is negotiated and session scoped", () => {
 	it("acks when the producer bound first, and when the adapter registered first", () => {
 		{
@@ -312,6 +412,87 @@ describe("§16 the real broker over its RPC path", () => {
 		expect(outcome.result.outcome).toBe("cancelled");
 		expect(h.entries.filter((entry) => entry.type === PENDING_ENTRY)).toHaveLength(1);
 		expect(h.entries.filter((entry) => entry.type === SUBMIT_ENTRY)).toHaveLength(0);
+		expect(h.entries.filter((entry) => entry.type === DONE_ENTRY)).toHaveLength(0);
+	});
+
+	it("offers a restored question to an adapter that registers after recovery, only once", async () => {
+		const h = recoveredHarness();
+		expect(h.recovered).toBe(1);
+		// The generic phone publication happens before any adapter is registered.
+		expect(h.sent.filter((event) => event.channel === ASK_OPEN)).toHaveLength(1);
+
+		register(h.send, "rune-1");
+		const opens = h.sent.filter((event) => event.channel === ASK_OPEN);
+		expect(opens).toHaveLength(2);
+		const first = opens.at(-1)!.data as RemoteAsk;
+		expect(first.id).toBe("ask-recovered");
+		expect(first.status).toBeNull();
+
+		// A re-register from the same instance must not duplicate the card.
+		register(h.send, "rune-1");
+		expect(h.sent.filter((event) => event.channel === ASK_OPEN)).toHaveLength(2);
+
+		const reply = first.answer({ outcome: "answered", answers: [{ id: "db", values: ["lite"] }] });
+		expect(reply).toMatchObject({ pending: { state: "dispatched", retry: false } });
+		expect(h.entries.filter((entry) => entry.type === SUBMIT_ENTRY)).toHaveLength(1);
+		expect(h.entries.filter((entry) => entry.type === ANSWER_ENTRY)).toHaveLength(1);
+		expect(h.entries.filter((entry) => entry.type === DONE_ENTRY)).toHaveLength(1);
+		expect(h.sent.filter((event) => event.channel === ASK_CLOSE).map((event) => event.data)).toEqual([
+			{ id: "ask-recovered", outcome: "answered", by: "remote" },
+		]);
+		// A repeated answer after settlement is only a status check; it must not
+		// write a second canonical answer or a second done marker.
+		expect(first.answer({ outcome: "cancelled" })).toMatchObject({ pending: { state: "dispatched" } });
+		expect(h.entries.filter((entry) => entry.type === ANSWER_ENTRY)).toHaveLength(1);
+		expect(h.entries.filter((entry) => entry.type === DONE_ENTRY)).toHaveLength(1);
+	});
+
+	it("replaces a recovered card without letting the old callback settle it", async () => {
+		const h = recoveredHarness();
+		register(h.send, "rune-1");
+		const first = (await waitFor(() => {
+			const opens = h.sent.filter((event) => event.channel === ASK_OPEN);
+			return opens.length >= 2 ? opens : undefined;
+		})).at(-1)!.data as RemoteAsk;
+		register(h.send, "rune-2");
+		const opens = h.sent.filter((event) => event.channel === ASK_OPEN);
+		expect(opens).toHaveLength(3);
+		const second = opens.at(-1)!.data as RemoteAsk;
+		expect(second.id).toBe(first.id);
+		expect(h.sent.filter((event) => event.channel === FRONTEND_WITHDRAW).map((event) => event.data)).toEqual([
+			{ v: 1, frontendId: "rune-1", sessionId, askIds: ["ask-recovered"] },
+		]);
+		expect(first.answer({ outcome: "cancelled" })).toMatch(/no longer attached/);
+		expect(h.entries.filter((entry) => entry.type === DONE_ENTRY)).toHaveLength(0);
+		expect(second.answer({ outcome: "cancelled" })).toMatchObject({ pending: { state: "dispatched" } });
+		expect(h.entries.filter((entry) => entry.type === DONE_ENTRY)).toHaveLength(1);
+		expect(h.sent.filter((event) => event.channel === ASK_CLOSE)).toHaveLength(1);
+	});
+
+	it("re-offers a saved recovered answer with its retry state", async () => {
+		const h = recoveredHarness({ submitted: true, deferMessages: true });
+		register(h.send, "rune-1");
+		const open = (await waitFor(() => {
+			const opens = h.sent.filter((event) => event.channel === ASK_OPEN);
+			return opens.length >= 2 ? opens : undefined;
+		})).at(-1)!.data as RemoteAsk;
+		expect(open.status).toMatchObject({ state: "saved", retry: false });
+
+		const reply = open.answer({ outcome: "answered", answers: [{ id: "db", values: ["pg"] }] });
+		expect(reply).toMatchObject({ pending: { state: "saved", retry: false } });
+		expect(h.branch().filter((entry: any) => entry.type === "custom" && entry.customType === SUBMIT_ENTRY)).toHaveLength(1);
+		expect(h.entries.filter((entry) => entry.type === DONE_ENTRY)).toHaveLength(0);
+	});
+
+	it("refuses a recovered answer once its session is no longer current", async () => {
+		const h = recoveredHarness();
+		register(h.send, "rune-1");
+		const open = (await waitFor(() => {
+			const opens = h.sent.filter((event) => event.channel === ASK_OPEN);
+			return opens.length >= 2 ? opens : undefined;
+		})).at(-1)!.data as RemoteAsk;
+		h.setSession("another-session");
+		expect(open.answer({ outcome: "cancelled" })).toMatch(/no longer waiting on this branch/);
 		expect(h.entries.filter((entry) => entry.type === DONE_ENTRY)).toHaveLength(0);
 	});
 

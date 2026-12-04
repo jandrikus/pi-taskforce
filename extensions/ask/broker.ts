@@ -133,6 +133,8 @@ interface Recovered {
 	legacy: boolean;
 	/** Why the last attempt did not finish, as the user is told. */
 	lastError: string | null;
+	/** The frontend instance this card was published to, when scoped. */
+	frontendId: string | null;
 }
 
 /** What the ask tool gets back: an answer, or a stopped run with the ask kept. */
@@ -649,6 +651,7 @@ export class AskBroker {
 			handle: null,
 			hidden: false,
 			close: null,
+			frontendId: null,
 		};
 	}
 
@@ -744,6 +747,7 @@ export class AskBroker {
 		recovered.withdrawn = true;
 		this.deferredWake.delete(recovered.pending.id);
 		this.recovered.delete(recovered.pending.id);
+		if (recovered.frontendId) this.withdrawRecoveredPresentation(recovered, recovered.frontendId);
 		const close = recovered.close;
 		recovered.close = null;
 		recovered.handle = null;
@@ -864,6 +868,19 @@ export class AskBroker {
 	}
 
 	private emitRecovered(recovered: Recovered): void {
+		const sessionId = recovered.pending.sessionId;
+		const frontendId = this.frontend?.allows(sessionId, "ask")
+			? (this.frontend.currentFor(sessionId)?.frontendId ?? null)
+			: null;
+		if (frontendId && !recovered.legacy) {
+			this.publishRecovered(recovered, frontendId);
+			return;
+		}
+		this.emitRecoveredGeneric(recovered);
+	}
+
+	/** The phone bridge and any other unscoped listener. */
+	private emitRecoveredGeneric(recovered: Recovered): void {
 		const remote: RemoteAsk = {
 			id: recovered.pending.id,
 			ask: recovered.pending.ask,
@@ -873,6 +890,45 @@ export class AskBroker {
 			status: recovered.submitted ? this.pendingStatus(recovered) : null,
 		};
 		this.emit(ASK_OPEN, remote);
+	}
+
+	/**
+	 * §16. Offers a recovered question to one registered adapter, with the same
+	 * generation check a live grouped ask uses. A question already on this
+	 * adapter's screen is not sent twice.
+	 */
+	private publishRecovered(recovered: Recovered, frontendId: string): void {
+		if (!this.frontend?.allows(recovered.pending.sessionId, "ask")) return;
+		if (!this.stillHere(recovered) || recovered.legacy || recovered.canonical) return;
+		if (recovered.frontendId === frontendId) return;
+		if (recovered.frontendId) this.withdrawRecoveredPresentation(recovered, recovered.frontendId);
+		const remote: RemoteAsk = {
+			id: recovered.pending.id,
+			ask: recovered.pending.ask,
+			from: "an earlier run",
+			at: Date.now(),
+			answer: (input) => {
+				if (!this.frontend?.matches(recovered.pending.sessionId, frontendId)) {
+					return "This question view is no longer attached.";
+				}
+				return this.answerRecovered(recovered, input);
+			},
+			status: recovered.submitted ? this.pendingStatus(recovered) : null,
+		};
+		recovered.frontendId = frontendId;
+		this.emit(ASK_OPEN, remote);
+	}
+
+	/** Drops one adapter's card without claiming an outcome. */
+	private withdrawRecoveredPresentation(recovered: Recovered, frontendId: string): void {
+		if (recovered.frontendId !== frontendId) return;
+		recovered.frontendId = null;
+		this.emit(FRONTEND_WITHDRAW, {
+			v: 1,
+			frontendId,
+			sessionId: recovered.pending.sessionId ?? "",
+			askIds: [recovered.pending.id],
+		} satisfies FrontendWithdraw);
 	}
 
 	private renderRecovered(recovered: Recovered, ctx: ExtensionContext): Promise<void> {
@@ -1229,6 +1285,7 @@ export class AskBroker {
 			handle: null,
 			hidden: false,
 			close: null,
+			frontendId: null,
 		});
 	}
 
@@ -2306,6 +2363,9 @@ export class AskBroker {
 			if (!open.headless || open.frontendId === frontendId) continue;
 			open.republish?.(frontendId);
 		}
+		// §12/§16. Recovery runs before an adapter that loads later has registered.
+		// Offer every question still on this branch now, under its saved id.
+		for (const recovered of this.recovered.values()) this.publishRecovered(recovered, frontendId);
 	}
 
 	/**
@@ -2330,6 +2390,12 @@ export class AskBroker {
 			}
 			if (loss.reason === "unregistered" && loss.unregisterReason === "shutdown") continue;
 			open.fallback?.();
+		}
+		// A recovered card belongs to the adapter that received it. Drop that
+		// presentation; the question itself stays available to /questions and to
+		// the next registration.
+		for (const recovered of this.recovered.values()) {
+			if (recovered.frontendId === loss.frontendId) this.withdrawRecoveredPresentation(recovered, loss.frontendId);
 		}
 	}
 

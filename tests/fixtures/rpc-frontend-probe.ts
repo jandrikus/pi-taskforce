@@ -13,6 +13,7 @@ const WIDGET = "rpc-frontend-probe";
 
 export default function (pi: ExtensionAPI) {
 	let ctx: any = null;
+	let registered = false;
 	const asks = new Map<string, any>();
 
 	pi.registerProvider("synthetic", {
@@ -81,9 +82,13 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.events.on("taskforce:frontend:registered", (data: any) => {
+		registered = true;
 		ctx?.ui.setWidget(WIDGET, [JSON.stringify({ kind: "registered", data })]);
 	});
 	pi.events.on("ask:open", (ask: any) => {
+		// Before the producer acks this instance, a recovered ask may still be
+		// broadcast for other remotes. This adapter claims nothing until then.
+		if (!registered) return;
 		asks.set(ask.id, ask);
 		ctx?.ui.setWidget(WIDGET, [JSON.stringify({ kind: "open", id: ask.id, questions: ask.ask.questions })]);
 	});
@@ -130,6 +135,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async () => {
+		registered = false;
 		pi.events.emit("taskforce:frontend:unregister", {
 			v: 1,
 			frontendId: "rpc-probe-1",

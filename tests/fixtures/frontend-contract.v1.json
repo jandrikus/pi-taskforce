@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "description": "pi-taskforce optional frontend contract, version 1.ask:open/ask:close are the existing RemoteAsk/AskClosed shapes and are reused unchanged; answer() is an in-process callback and is never serialized.",
+  "description": "pi-taskforce optional frontend contract, version 1. ask:open/ask:close are the existing RemoteAsk/AskClosed shapes and are reused unchanged; answer() is an in-process callback and is never serialized. An adapter must ignore ask:open until it has received registered for its own frontendId: a recovered ask may be broadcast for other remotes before that. After registered, the producer re-offers every still-pending recovered ask on the current branch under its saved id, and re-offers the same id to a replacement registration; an id already on this adapter's surface is not sent again. A repeated answer after settlement is an idempotent pending acknowledgement, never a second canonical answer or done marker.",
   "channels": {
     "taskforce:frontend:register": {
       "direction": "adapter -> producer",
@@ -8,7 +8,10 @@
         "v": 1,
         "frontendId": "rune-1",
         "sessionId": "01J00000000000000000000000",
-        "capabilities": ["ask", "transcript"]
+        "capabilities": [
+          "ask",
+          "transcript"
+        ]
       }
     },
     "taskforce:frontend:registered": {
@@ -17,7 +20,10 @@
         "v": 1,
         "frontendId": "rune-1",
         "sessionId": "01J00000000000000000000000",
-        "capabilities": ["ask", "transcript"]
+        "capabilities": [
+          "ask",
+          "transcript"
+        ]
       }
     },
     "taskforce:frontend:unregister": {
@@ -35,7 +41,9 @@
         "v": 1,
         "frontendId": "rune-1",
         "sessionId": "01J00000000000000000000000",
-        "askIds": ["ask-1"]
+        "askIds": [
+          "ask-1"
+        ]
       }
     },
     "taskforce:frontend:transcript:request": {
@@ -58,9 +66,19 @@
         "agentId": "agent-1",
         "ok": true,
         "rows": [
-          { "role": "user", "text": "Do the task." },
-          { "role": "assistant", "name": "read", "text": "" },
-          { "role": "assistant", "text": "Done." }
+          {
+            "role": "user",
+            "text": "Do the task."
+          },
+          {
+            "role": "assistant",
+            "name": "read",
+            "text": ""
+          },
+          {
+            "role": "assistant",
+            "text": "Done."
+          }
         ],
         "truncated": false
       }
