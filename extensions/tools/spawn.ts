@@ -14,6 +14,16 @@ export interface SpawnRegistration {
 	registerRoster: boolean;
 }
 
+/** The structured result of a started subagent, for frontends (§16). */
+export interface SpawnDetails {
+	agentId: string;
+	type: string;
+	/** The child's Pi session file; null when this session is not saved to disk. */
+	sessionFile: string | null;
+}
+
+type SpawnResultDetails = SpawnDetails | { refused: true } | Record<string, never>;
+
 export function registerSpawnTools(
 	pi: ExtensionAPI,
 	tf: Taskforce,
@@ -41,9 +51,9 @@ export function registerSpawnTools(
 			goal: Type.String({ minLength: 1, description: "Complete goal, context, constraints and how to verify the result" }),
 			fork: Type.Optional(Type.Boolean({ description: "Override the type's default. true copies your conversation into the child" })),
 		}, { additionalProperties: false }),
-		async execute(_id, params) {
+		async execute(_id, params): Promise<{ content: Array<{ type: "text"; text: string }>; details: SpawnResultDetails }> {
 			const refuse = (body: string) => ({
-				content: [{ type: "text" as const, text: body }], details: { refused: true },
+				content: [{ type: "text" as const, text: body }], details: { refused: true as const },
 			});
 			const type = params.type ?? "general";
 			const definition = tf.catalog.byName.get(type);
@@ -59,8 +69,13 @@ export function registerSpawnTools(
 				...(params.advisor !== undefined ? { advisor: params.advisor } : {}),
 				fork: params.fork ?? definition.fork,
 			};
-			const body = await orchestration.spawn(definition, params.goal, controls);
-			return { content: [{ type: "text" as const, text: body }], details: {} };
+			const { text, child } = await orchestration.spawn(definition, params.goal, controls);
+			// §16. A frontend links the call to the child's own transcript through
+			// these details; the model reads only the text.
+			const details: SpawnResultDetails = child
+				? { agentId: child.uuid, type: definition.name, sessionFile: child.sessionFile }
+				: {};
+			return { content: [{ type: "text" as const, text }], details };
 		},
 	});
 }

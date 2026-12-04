@@ -19,6 +19,15 @@ const REPORT_CAP = 40_000;
 
 export const REPORT_MESSAGE = "pi-taskforce-report";
 
+/**
+ * What a spawn returns: the model-facing text, plus the started child's record
+ * for structured tool details. `child` is null when the start was refused.
+ */
+export interface SpawnOutcome {
+	text: string;
+	child: AgentRecord | null;
+}
+
 /** §10. What a parent is told about when a report reaches it. */
 const REPORT_TIMING =
 	"Its report arrives as a message once it finishes and your current turn has ended. While you keep " +
@@ -48,18 +57,21 @@ export class Orchestration {
 
 	// ------------------------------------------------------------- spawning
 
-	async spawn(definition: AgentDefinition, goal: string, controls: SpawnControls): Promise<string> {
+	async spawn(definition: AgentDefinition, goal: string, controls: SpawnControls): Promise<SpawnOutcome> {
 		const refusal = this.supervisor.checkSpawnable(definition.name);
-		if (refusal) return refusal;
+		if (refusal) return { text: refusal, child: null };
 
 		const problem = delegationProblem(definition);
-		if (problem) return problem;
+		if (problem) return { text: problem, child: null };
 
 		const self = this.tf.self;
 		if (controls.advisor !== undefined) {
 			const advisor = this.tf.children.get(controls.advisor);
 			if (controls.fork || !isWorker(definition.name) || advisor?.type !== "design-advisor" || advisor.parentUuid !== self.uuid) {
-				return "An advisor grant requires a non-forked worker or worker-sol and your own direct design-advisor child.";
+				return {
+					text: "An advisor grant requires a non-forked worker or worker-sol and your own direct design-advisor child.",
+					child: null,
+				};
 			}
 		}
 		const child: AgentRecord = {
@@ -91,7 +103,7 @@ export class Orchestration {
 				: null;
 
 		this.deliverLater(child, definition, run);
-		return [
+		const text = [
 			`Started ${definition.name} as \`${child.uuid}\`${onLaunch}.`,
 			address,
 			REPORT_TIMING,
@@ -99,6 +111,8 @@ export class Orchestration {
 		]
 			.filter(Boolean)
 			.join("\n\n");
+		// The run has begun, so its session file is recorded by now when it has one.
+		return { text, child: this.tf.children.get(child.uuid) ?? child };
 	}
 
 	// -------------------------------------------------------------- reports

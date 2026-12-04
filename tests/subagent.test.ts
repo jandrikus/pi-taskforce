@@ -126,6 +126,22 @@ describe("§7 subagent", () => {
 		expect(entries.map((entry) => entry.uuid)).toEqual([child.uuid]);
 	});
 
+	it("names the started child and its transcript in the tool details, for frontends", async () => {
+		const { tf, spawn, tools } = setup();
+		spawn.mockImplementation(async (request, child) => {
+			tf.children.add(child);
+			tf.children.update(child.uuid, { sessionFile: "/sessions/subagents/child.jsonl" });
+			return {
+				task: renderGoal(request.definition, request.goal!),
+				run: { isRunning: true, hasOpenQuestion: false, waitForEnd: () => new Promise(() => {}) } as never,
+			};
+		});
+		const result = await tools.get("subagent")!.execute("call-1", { goal: "Do it" });
+		const [, child] = spawn.mock.calls[0]!;
+		expect(result.details).toEqual({ agentId: child.uuid, type: "general", sessionFile: "/sessions/subagents/child.jsonl" });
+		expect((await tools.get("subagent")!.execute("call-2", { type: "nope", goal: "Do it" })).details).toEqual({ refused: true });
+	});
+
 	it("names the model the child actually got, so nobody has to ask it", async () => {
 		const { tf, spawn, call, sendMessage } = setup();
 		spawn.mockImplementation(async (_request, child) => {
