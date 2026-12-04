@@ -9,7 +9,7 @@
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, parse } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -118,6 +118,27 @@ const KNOWN_FIELDS = new Set([
 	// Read by earlier versions, and ignored now that a child's final message is its result.
 	"submitReminders",
 ]);
+
+/** A generated profile directory is the complete roster, including an empty one. */
+export function loadProfileCatalog(dir: string): Catalog {
+	const byName = new Map<string, AgentDefinition>();
+	let path = dir;
+	try {
+		if (!isAbsolute(dir)) throw new Error("HARNESSKIT_AGENT_DIR must be absolute");
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			path = join(dir, entry.name);
+			if (!entry.isFile() || !/\.ya?ml$/.test(entry.name)) throw new Error("expected a regular agent YAML file");
+			const definition = parseDefinition(readFileSync(path, "utf8"), path, "user");
+			if (definition.name !== parse(entry.name).name || byName.has(definition.name) || !definition.enabled) {
+				throw new Error("expected one enabled definition matching the filename");
+			}
+			byName.set(definition.name, definition);
+		}
+	} catch (error) {
+		return { byName: new Map(), failures: [{ path, reason: error instanceof Error ? error.message : String(error) }] };
+	}
+	return { byName, failures: [] };
+}
 
 export function loadCatalog(
 	userAgentsDir: string,

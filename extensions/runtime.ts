@@ -9,7 +9,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { type Catalog, loadCatalog } from "./agents/definitions.js";
+import { type Catalog, loadCatalog, loadProfileCatalog } from "./agents/definitions.js";
 import { type ChildIdentity, type FeatureSwitches, readChildIdentity } from "./agents/env.js";
 import type { ModelLookup, ParentModel } from "./agents/models.js";
 import { type AgentRecord, ChildRecords } from "./agents/records.js";
@@ -74,7 +74,8 @@ export class Taskforce {
 			options.projectTrusted ?? (this.identity ? this.identity.projectTrusted : projectConfigTrusted(cwd));
 		this.settings = loadSettings(cwd, CONFIG_DIR, this.projectTrusted);
 		this.inheritedPrompt = readInheritedPrompt();
-		this.catalog = loadCatalog(
+		const profileAgents = process.env.HARNESSKIT_AGENT_DIR;
+		this.catalog = profileAgents !== undefined ? loadProfileCatalog(profileAgents) : loadCatalog(
 			join(homedir(), CONFIG_DIR, "agents"),
 			this.projectTrusted ? join(cwd, CONFIG_DIR, "agents") : null,
 			this.settings.subagents.agentDirs,

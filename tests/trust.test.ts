@@ -83,6 +83,31 @@ describe("§3, §6 an untrusted project's own configuration", () => {
 		expect(loadSettings(project, ".pi", true).subagents.maxDepth).toBe(9);
 	});
 
+	it("uses only the HarnessKit launch roster even in a trusted project", () => {
+		const dir = join(project, "profile-agents");
+		mkdirSync(dir);
+		const previous = process.env.HARNESSKIT_AGENT_DIR;
+		try {
+			process.env.HARNESSKIT_AGENT_DIR = dir;
+			const catalog = () => new Taskforce(project, () => {}, { projectTrusted: true }).catalog;
+			expect([...catalog().byName.keys()]).toEqual([]);
+			writeFileSync(join(dir, "scout.yml"), "name: scout\nlabel: Profile scout\nmodel: profile/model");
+			expect([...catalog().byName.keys()]).toEqual(["scout"]);
+			expect(catalog().byName.get("scout")?.model).toBe("profile/model");
+			writeFileSync(join(dir, "broken.yml"), "name: other\nlabel: Unexpected");
+			expect(catalog().byName.size).toBe(0);
+			expect(catalog().failures).toHaveLength(1);
+			for (const invalid of ["", "relative", join(dir, "missing")]) {
+				process.env.HARNESSKIT_AGENT_DIR = invalid;
+				expect(catalog().byName.size).toBe(0);
+				expect(catalog().failures).toHaveLength(1);
+			}
+		} finally {
+			if (previous === undefined) delete process.env.HARNESSKIT_AGENT_DIR;
+			else process.env.HARNESSKIT_AGENT_DIR = previous;
+		}
+	});
+
 	it("does not resolve extension files the project supplies", () => {
 		expect(resolveExtensionReference(".pi/evil.ts", project, false)).toBeNull();
 		expect(resolveExtensionReference("named", project, false)).toBeNull();

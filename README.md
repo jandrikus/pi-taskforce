@@ -97,6 +97,9 @@ This type has a built-in definition that you can override or disable with YAML.
 Each agent type has one YAML file in `~/.pi/agents` or `<project>/.pi/agents`.
 Project definitions override user definitions with the same name.
 To share agent files with other tools, add their directories to `subagents.agentDirs`.
+When a launcher sets `HARNESSKIT_AGENT_DIR`, Taskforce instead reads only the regular agent YAML files in that absolute directory, including in child processes.
+An empty directory exposes no agents, including no built-in `general`; an invalid roster exposes no agents and reports a catalog error.
+User, project and extra agent directories cannot add or replace entries in that launch.
 These directories load before `~/.pi/agents`.
 A definition in `~/.pi/agents` therefore overrides a shared definition with the same name.
 
