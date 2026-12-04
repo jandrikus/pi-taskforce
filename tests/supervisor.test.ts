@@ -99,11 +99,8 @@ describe("goal-based delegation through a child process", () => {
 			const outcome = await run.waitForEnd();
 			expect(outcome.failed).toBe(false);
 			const inspected = JSON.parse(outcome.result!) as { task: string; args: string[] };
-			// §6. The launch is a fact in the child's context, so it never has to probe for it.
-			expect(inspected.task).toBe(
-				"You are running on `claude-code/claude-opus-5-5` at thinking level `low`.\n\n" +
-					"Investigate: Find authentication. Don't change files.",
-			);
+			// The task is the goal alone, with no line naming the model.
+			expect(inspected.task).toBe("Investigate: Find authentication. Don't change files.");
 			const tools = inspected.args[inspected.args.indexOf("--tools") + 1]!.split(",");
 			expect(tools).toContain("subagent");
 			expect(tools).toContain("ask");
@@ -202,13 +199,12 @@ describe("§6 the launch facts", () => {
 			expect(spec.model).toEqual(launch.model);
 			expect(spec.thinking).toBe("xhigh");
 
-			const task = build.buildTask(definition, { definition, args: {}, goal: "Do it", controls }, launch);
-			expect(task).toMatch(/^You are running on `openai\/gpt-6\.1-terra` at thinking level `xhigh`\./);
+			const task = build.buildTask(definition, { definition, args: {}, goal: "Do it", controls });
+			expect(task).toBe("Do it");
 
 			const forked = build.buildTask(
 				definition,
 				{ definition, args: {}, goal: "Do it", controls: { ...controls, fork: true } },
-				null,
 			);
 			expect(forked).not.toMatch(/You are running on/);
 			expect(forked).toMatch(/Your task:\nDo it/);

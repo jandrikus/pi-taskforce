@@ -20,7 +20,6 @@ import { buildChildEnv, ENV, type FeatureSwitches, readToolAllowlist, withoutTas
 import { type ChildActivity, ChildRun, type PendingAsk, type RunOutcome, type UsageReading } from "./child.js";
 import { chooseLaunchModel, type ModelChoice, type ModelLookup, type ParentModel } from "./models.js";
 import type { AgentId, AgentRecord } from "./records.js";
-import { describeLaunch } from "../prompts/index.js";
 
 export type ChildStatus = "running" | "compacting" | "idle" | "failed";
 
@@ -212,7 +211,7 @@ export class Supervisor {
 	async spawn(request: SpawnRequest, child: AgentRecord): Promise<{ run: ChildRun; task: string }> {
 		const definition = request.definition;
 		const launch = this.launchChoice(definition, request.controls.fork);
-		const task = this.buildTask(definition, request, launch);
+		const task = this.buildTask(definition, request);
 		const spec = this.buildLaunchSpec(definition, request, child, task, undefined, launch);
 
 		this.hooks.registerChild(child);
@@ -338,17 +337,12 @@ export class Supervisor {
 	private buildTask(
 		definition: AgentDefinition,
 		request: SpawnRequest,
-		launch: LaunchChoice | null,
 	): string {
 		const body = request.goal === undefined
 			? renderTask(definition, request.args)
 			: renderGoal(definition, request.goal);
-		// §6. A non-forked child is told what it runs on, so its model is a fact in
-		// its context rather than something it has to go and look up.
-		if (!request.controls.fork) {
-			const named = launch?.model ? describeLaunch(launch.model, launch.thinking) : null;
-			return named ? `You are running on ${named}.\n\n${body}` : body;
-		}
+		// A non-forked child gets the goal alone: its model is not part of its task.
+		if (!request.controls.fork) return body;
 
 		// §8. A forked child's leading user message carries the specialization the
 		// omitted prompt flags would otherwise have carried.
