@@ -114,6 +114,7 @@ describe("session stats snapshot", () => {
 		expect(child.runElapsedMs).toBe(12_000);
 		expect(child.configuredModel).toBe("deepseek/deepseek-flash");
 		expect(child.context).toMatchObject({ known: true, tokens: 300, source: "run" });
+		expect(child.sessionFile).toBe("/tmp/child.jsonl");
 	});
 
 	it("never turns absence of a run into idle evidence, and keeps a stored failure separate", () => {

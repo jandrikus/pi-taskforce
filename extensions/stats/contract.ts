@@ -134,6 +134,8 @@ export interface StatsAgent {
 		note: string;
 	};
 	cost: StatsCostAgent | null;
+	/** The child's recorded transcript file, for a frontend that shows it; null before the run reports one. */
+	sessionFile: string | null;
 }
 
 export interface StatsTodoItem {

@@ -231,6 +231,7 @@ function agentStats(input: StatsInput, agent: CostAgent | null, record: AgentRec
 					: "the cost transcript could not be read",
 		},
 		cost: agent ? agentCost(agent) : null,
+		sessionFile: record?.sessionFile ?? null,
 	};
 }
 

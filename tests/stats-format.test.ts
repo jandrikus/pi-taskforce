@@ -38,6 +38,7 @@ function missingAgent(): StatsAgent {
 			status: "missing",
 			note: "the recorded transcript is not on disk",
 		},
+		sessionFile: null,
 	};
 }
 
