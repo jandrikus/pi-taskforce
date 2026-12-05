@@ -111,6 +111,17 @@ describe("§12 how an outcome reads back to the agent", () => {
 		expect(body).toMatch(/note: only the parser/);
 	});
 
+	it("keeps the note of a question the user skipped", () => {
+		const body = renderAskResult(ask, {
+			outcome: "answered",
+			answers: [
+				{ id: "scope", values: [], labels: [], typed: false, omitted: true, note: "your call, but keep it small" },
+				{ id: "note", values: ["ship it"], labels: ["ship it"], typed: true, omitted: false, note: null },
+			],
+		});
+		expect(body).toMatch(/^scope: omitted\. Proceed on your own judgment.*\n {2}note: your call, but keep it small$/m);
+	});
+
 	it("does not call a text answer typed, since there was nothing to pick", () => {
 		const body = renderAskResult(ask, {
 			outcome: "answered",

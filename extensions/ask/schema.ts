@@ -237,6 +237,8 @@ export function renderAskResult(ask: Ask, result: AskResult): string {
 			lines.push(
 				`${question.id}: omitted. Proceed on your own judgment for this one and state your assumption.`,
 			);
+			// A note the user left while skipping the question is still theirs to read.
+			if (answer?.note) lines.push(`  note: ${answer.note}`);
 			continue;
 		}
 		const shown = answer.labels.length > 0 ? answer.labels : answer.values;
