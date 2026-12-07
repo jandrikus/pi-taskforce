@@ -1,0 +1,29 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  bun:
+    runs-on: docker
+    container:
+      # Real Node, not the bun image: vitest under bun's node fallback, as root,
+      # fails tests that pass on Node.
+      image: docker.io/library/node:24-trixie-slim
+    steps:
+      - name: checkout
+        run: |
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
+          git init -q .
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" \
+            fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: check
+        run: |
+          npm install -g -s bun@1.4
+          useradd -m ci
+          chown -R ci .
+          runuser -u ci -- env PATH="$PATH" HOME=/home/ci sh -ec '
+            bun install --frozen-lockfile
+            bun run typecheck
+            bun run test'
