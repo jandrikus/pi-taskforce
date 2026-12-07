@@ -13,6 +13,9 @@ import type { ChildStatus, SpawnControls } from "./supervisor.js";
 import { isWorker } from "../tools/consult.js";
 import type { Taskforce } from "../runtime.js";
 import { continueMessage, describeLaunch } from "../prompts/index.js";
+import {
+	checkoutTop, createWorktree, ensureWorktree, settleWorktree, worktreeGoalNote, worktreeNote, type ChildWorktree,
+} from "./worktree.js";
 
 /** §10. A report longer than the cap is cut, and the cut says so. */
 const REPORT_CAP = 40_000;
@@ -74,9 +77,18 @@ export class Orchestration {
 				};
 			}
 		}
+		const childId = randomUUID();
+		let worktree: ChildWorktree | undefined;
+		if (controls.worktree) {
+			const made = await createWorktree(this.tf.cwd, `${definition.name}-${childId.slice(0, 8)}`, this.tf.settings.worktrees);
+			if (typeof made === "string") return { text: made, child: null };
+			worktree = made;
+			goal = `${goal}\n\n${worktreeGoalNote(made, await checkoutTop(this.tf.cwd))}`;
+		}
 		const child: AgentRecord = {
 			...(controls.advisor ? { advisor: controls.advisor } : {}),
-			uuid: randomUUID(),
+			...(worktree ? { worktree } : {}),
+			uuid: childId,
 			parentUuid: self.uuid,
 			type: definition.name,
 			failed: false,
@@ -86,7 +98,13 @@ export class Orchestration {
 			forked: controls.fork,
 		};
 
-		const { run } = await this.supervisor.spawn({ definition, goal, args: {}, controls }, child);
+		let run: ChildRun;
+		try {
+			({ run } = await this.supervisor.spawn({ definition, goal, args: {}, controls }, child));
+		} catch (error) {
+			if (worktree) await settleWorktree(worktree);
+			throw error;
+		}
 		this.onChange();
 
 		// §6. The launch facts are stated here, once, so neither side has to probe
@@ -105,6 +123,7 @@ export class Orchestration {
 		this.deliverLater(child, definition, run);
 		const text = [
 			`Started ${definition.name} as \`${child.uuid}\`${onLaunch}.`,
+			worktree ? `It works in the git worktree ${worktree.path} on branch \`${worktree.branch}\`.` : null,
 			address,
 			REPORT_TIMING,
 			missing,
@@ -120,7 +139,11 @@ export class Orchestration {
 	private deliverLater(child: AgentRecord, definition: AgentDefinition, run: ChildRun): void {
 		void run
 			.waitForEnd()
-			.then((outcome) => this.deliverReport(child, definition, outcome, describeLaunch(run.model, run.thinking)))
+			.then(async (outcome) => {
+				const tree = this.tf.children.get(child.uuid)?.worktree ?? child.worktree;
+				const note = tree ? worktreeNote(tree, await settleWorktree(tree)) : null;
+				this.deliverReport(child, definition, outcome, describeLaunch(run.model, run.thinking), note);
+			})
 			.catch(() => {});
 	}
 
@@ -133,12 +156,13 @@ export class Orchestration {
 		definition: AgentDefinition,
 		outcome: RunOutcome,
 		launch: string | null,
+		note: string | null = null,
 	): void {
 		this.queuedReports.add(child.uuid);
 		this.pi.sendMessage(
 			{
 				customType: REPORT_MESSAGE,
-				content: this.buildReport(child, definition, outcome, launch),
+				content: this.buildReport(child, definition, outcome, launch, note),
 				display: true,
 				details: { agentId: child.uuid, type: definition.name, failed: outcome.failed },
 			},
@@ -157,6 +181,7 @@ export class Orchestration {
 		definition: AgentDefinition,
 		outcome: RunOutcome,
 		launch: string | null = null,
+		note: string | null = null,
 	): string {
 		const onLaunch = launch ? ` on ${launch}` : "";
 		const parts: string[] = [`Report from ${definition.name} \`${child.uuid}\`${onLaunch}.`];
@@ -184,6 +209,7 @@ export class Orchestration {
 				"It wrote no message. Ask it with messageSubagent what it found, or close it and decide what to do instead.",
 			);
 		}
+		if (note) parts.push(note);
 		return parts.join("\n\n");
 	}
 
@@ -273,6 +299,12 @@ export class Orchestration {
 			);
 		}
 		const resume = wasRunning ? null : continueMessage();
+		if (!wasRunning && child.worktree) {
+			const tree = await ensureWorktree(child.worktree);
+			if (typeof tree === "string") return `That message could not be delivered: ${tree}.`;
+			if (tree.base !== child.worktree.base) this.tf.children.update(child.uuid, { worktree: tree });
+			child = this.tf.children.get(child.uuid) ?? { ...child, worktree: tree };
+		}
 
 		if (this.consulting.has(child.uuid)) return "The advisor is answering a worker consultation. Your message was not sent.";
 		if (child.type === "design-advisor") {

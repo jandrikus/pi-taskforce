@@ -34,6 +34,7 @@ import { CONSULT_ENV } from "../tools/consult.js";
 export interface SpawnControls {
 	advisor?: string;
 	fork: boolean;
+	worktree?: boolean;
 }
 
 export interface SpawnRequest {
@@ -277,12 +278,13 @@ export class Supervisor {
 		// §9. A restarted child is launched exactly as it was the first time, with
 		// its own session file reopened instead of a new one.
 		const controls = { fork: record.forked };
+		const task = [continueMessage, text].filter((part): part is string => Boolean(part)).join("\n\n");
 		const launch = this.launchChoice(definition, controls.fork);
 		const spec = this.buildLaunchSpec(
 			definition,
 			{ definition, args: {}, controls },
 			record,
-			[continueMessage, text].filter((part): part is string => Boolean(part)).join("\n\n"),
+			task,
 			record.sessionFile,
 			launch,
 		);
@@ -510,7 +512,7 @@ export class Supervisor {
 			// different version or a shell alias.
 			command: process.execPath,
 			args: [piEntryPoint(), ...args],
-			cwd: this.context.cwd,
+			cwd: child.worktree?.cwd ?? this.context.cwd,
 			env,
 			task,
 			silenceTimeoutMs: definition.silenceTimeoutMs ?? this.context.silenceTimeoutMs,
@@ -554,10 +556,8 @@ export class Supervisor {
 	}
 
 	private instructionsFile(definition: AgentDefinition): string | null {
+		// promptGuidelines are for the parent and live in the subagent tool description.
 		const parts: string[] = [];
-		if (definition.promptGuidelines.length > 0) {
-			parts.push(definition.promptGuidelines.map((line) => `- ${line}`).join("\n"));
-		}
 		if (definition.appendSystemPrompt) parts.push(definition.appendSystemPrompt);
 		if (definition.includeParentAppendSystemPrompt && this.context.parentAppendSystemPrompt) {
 			parts.push(this.context.parentAppendSystemPrompt);

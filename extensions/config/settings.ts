@@ -41,10 +41,26 @@ export interface AskSettings {
 	notify: boolean;
 }
 
+/** §7. Where a `worktree: true` child works. */
+export interface WorktreesSettings {
+	/**
+	 * The directory that holds the worktrees. `{repo}` is the root of the main
+	 * checkout, also when the parent works in a linked worktree, `{repoName}` its
+	 * directory name, and a leading `~/` the home directory. The result must be
+	 * absolute.
+	 */
+	dir: string;
+	/** `head`: the parent's current commit. `fresh`: the remote's default branch as last fetched. */
+	baseRef: "head" | "fresh";
+	/** The branch is this prefix plus the worktree's name, `<type>-<8 characters of the uuid>`. */
+	branchPrefix: string;
+}
+
 export interface Settings {
 	todos: TodosSettings;
 	subagents: SubagentsSettings;
 	ask: AskSettings;
+	worktrees: WorktreesSettings;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -54,6 +70,7 @@ export const DEFAULT_SETTINGS: Settings = {
 		agentDirs: [], sharedExtensions: [], sharedTools: [],
 	},
 	ask: { enabled: true, notify: true },
+	worktrees: { dir: "{repo}/.pi/worktrees", baseRef: "head", branchPrefix: "taskforce/" },
 };
 
 export const PROJECT_SETTINGS_FILE = "pi-taskforce.json";
@@ -84,6 +101,7 @@ type SettingsPatch = {
 	todos?: Partial<TodosSettings>;
 	subagents?: Partial<SubagentsSettings>;
 	ask?: Partial<AskSettings>;
+	worktrees?: Partial<WorktreesSettings>;
 };
 
 /** §3. The project file is read only for a trusted project (`config/trust.ts`). */
@@ -123,10 +141,11 @@ const SECTION_KEYS = {
 		"agentDirs", "sharedExtensions", "sharedTools",
 	]),
 	ask: new Set(["enabled", "notify"]),
+	worktrees: new Set(["dir", "baseRef", "branchPrefix"]),
 } as const;
 const BOOLEAN_KEYS = new Set(["enabled", "widget", "notify"]);
 const NUMBER_KEYS = new Set(["maxDepth", "maxRunning", "silenceTimeoutMs"]);
-const STRING_KEYS = new Set(["dir"]);
+const STRING_KEYS = new Set(["dir", "branchPrefix"]);
 const STRING_LIST_KEYS = new Set(["agentDirs", "sharedExtensions", "sharedTools"]);
 
 /**
@@ -175,6 +194,9 @@ function readExplicitPatch(path: string): SettingsPatch {
 			if (STRING_KEYS.has(key) && typeof item !== "string") {
 				throw new Error(`pi-taskforce: invalid ${ENV.config} ${path}: '${section}.${key}' must be a string`);
 			}
+			if (key === "baseRef" && item !== "head" && item !== "fresh") {
+				throw new Error(`pi-taskforce: invalid ${ENV.config} ${path}: '${section}.${key}' must be "head" or "fresh"`);
+			}
 			if (STRING_LIST_KEYS.has(key) && (!Array.isArray(item) || item.some((entry) => typeof entry !== "string"))) {
 				throw new Error(`pi-taskforce: invalid ${ENV.config} ${path}: '${section}.${key}' must be an array of strings`);
 			}
@@ -188,6 +210,7 @@ function merge(base: Settings, patch: SettingsPatch): Settings {
 		todos: { ...base.todos, ...patch.todos },
 		subagents: { ...base.subagents, ...patch.subagents },
 		ask: { ...base.ask, ...patch.ask },
+		worktrees: { ...base.worktrees, ...patch.worktrees },
 	};
 }
 
@@ -209,7 +232,24 @@ function normalize(settings: Settings): Settings {
 			sharedTools: stringList(settings.subagents.sharedTools),
 		},
 		ask: { enabled: Boolean(settings.ask.enabled), notify: Boolean(settings.ask.notify) },
+		worktrees: {
+			dir: nonEmpty(settings.worktrees.dir, DEFAULT_SETTINGS.worktrees.dir),
+			baseRef: settings.worktrees.baseRef === "fresh" ? "fresh" : "head",
+			branchPrefix: branchPrefix(settings.worktrees.branchPrefix),
+		},
 	};
+}
+
+function nonEmpty(value: unknown, fallback: string): string {
+	return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+/** §7. A prefix git accepts in a branch name; anything else falls back to the default. */
+function branchPrefix(value: unknown): string {
+	const prefix = typeof value === "string" ? value.trim() : "";
+	return /^[A-Za-z0-9._/-]*$/.test(prefix) && !prefix.startsWith("/") && !prefix.includes("..") && !prefix.includes("//")
+		? prefix
+		: DEFAULT_SETTINGS.worktrees.branchPrefix;
 }
 
 /** §6. Absolute paths and `~/` paths; anything else is dropped. */

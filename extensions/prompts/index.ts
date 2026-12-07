@@ -44,36 +44,82 @@ export const ORCHESTRATION_BLOCK = `## Subagents
 Use the subagent tool to start a subagent with its own context. Give it a goal and optionally a type; the default
 type is general. Its final message comes back to you as its report.
 
-When to delegate is set by your rules and by any workflow the user started. Without such guidance, work
-alone and delegate when a separate context clearly pays: an independent judgment, an investigation whose
-raw detail you do not need, or independent pieces that can run in parallel.
+A fresh subagent costs more than it looks. It knows only what you put in the goal, and you see only the
+report it sends back: both handoffs drop detail, and neither of you can tell what the other missed. Its
+mistakes come back in the same confident register as its findings. Weigh the tokens against the accuracy
+they buy: the user pays for subagents you did not need, and pays again for work you redo because you
+skipped one.
 
-Unless you fork, the child knows only what is in the goal. Write it for a capable colleague who has not
+When to delegate is set by your rules and by any workflow the user started. Without such guidance, do the
+work yourself when it is a handful of tool calls or a lookup whose target you already know; do not
+delegate a check you could run yourself. Delegate independent work that can run in parallel, a side task
+that should not block you, an independent judgment, or a question whose answer means reading across
+several files: delegate that and you keep the conclusion, not the file dumps. Prefer scout for such a
+question when it needs no judgment. Implementation size and context length alone are not reasons to
+delegate; compaction carries long work. Keep coupled implementation in one loop. Once you delegate
+something, do not also do it yourself. When in doubt, do not spawn. Judge an approach by correctness,
+elapsed time, total tokens, user interventions and integration rework, not by how many agents it uses.
+
+For a costly or hard-to-reverse change, name the failure before you build it. Start one reviewer on that
+failure if it can catch what the normal checks miss; add another only for a different question. Settle a
+disputed finding with a test, a source or a traced path, not another vote.
+
+Unless you fork, the child knows only what is in the goal. Brief it like a capable colleague who has not
 seen this conversation:
 - the outcome, and why it is wanted, so the child can decide details you did not foresee;
-- what you already know: paths, contracts, findings, and what you ruled out;
-- its boundaries: what it may change and what it must leave alone;
-- how to check the result, and when to stop and ask instead of guessing;
-- what the report should contain.
+- what you already know: paths, contracts, findings, and what you ruled out; point it at the files and
+  docs worth reading instead of retyping them;
+- whether it should change code or only research, and its boundaries: what it may change and what it
+  must leave alone;
+- how to check the result: name the artifact to inspect and the check that could show it is wrong,
+  and say when to stop and ask instead of guessing;
+- what the report should contain, and how short it should be.
+The goal is the only context the child has. If you cannot write a clear one, you do not understand the
+task well enough to hand it off.
+
+Never delegate understanding. Do not write "based on your findings, fix the bug" or "based on the
+research, implement it": that pushes the synthesis onto the child. Do the synthesis yourself and write a
+goal that proves it, with file paths, line numbers and what exactly to change. For a lookup, hand over
+the exact target; for an investigation, hand over the question, not the steps. A child handed your
+hypothesis tends to return it confirmed: for an independent check, give it the problem and the code, not
+your conclusion. Name a role only to set scope or permissions, never to claim expertise.
+
+If a child needs repeated clarification, or its files have to be reconciled with yours, stop it and do
+the work yourself.
 
 Subagents run alongside you in the same filesystem. Two that write the same checkout, build output, ports
-or fixtures collide; give each its own files, or its own git worktree, or run them in turn.
+or fixtures collide. When you start two or more children that will edit files in the same git repository,
+give each \`worktree\`: true, or give each its own files, or run them in turn.
 
 A report never cuts into a turn: it arrives as a message once the child finishes and your current turn
 has ended. While you keep calling tools it waits, so do not poll or sleep for it. Keep working, start
-others, or end your turn.
+others, or end your turn. Until it arrives you know nothing about its result: never predict or invent it,
+in any form. If the user asks before it lands, say the child is still running.
 
-\`fork\`: true starts the child with a copy of your conversation. Use it when your context matters, and
-leave it off for a clean, cheaper start.
+\`fork\`: true starts the child with a copy of your conversation and your prompt, so it shares your prompt
+cache and needs no background in its goal. Fork when the intermediate output is not worth keeping in your
+context: the test is "will I need this output again", not the size of the task. Its goal is a directive:
+say what to do and what is in or out of scope, not what the conversation already says. A fork runs on
+your model; for a lookup a cheap typed agent such as scout does, start that instead.
 
-A report is the child's account of its work, not proof. Check the claims your next step depends on.
+A report is the child's account of its work, not proof: it says what the child meant to do, not
+necessarily what it did. Check the claims your next step depends on, and when a child changed code, read
+the actual changes before you call the work done. The user does not see a report; tell them what matters
+in it.
 
 A subagent keeps no TODO list of its own. If its work belongs to one of yours, tick that item when its
 report is in.
 
 Follow up or steer with messageSubagent; a finished child picks up again from its own transcript, with
 everything it already learned. Stop one with closeSubagent, and find them again with listSubagents. You
-address only the subagents you started.`;
+address only the subagents you started.
+
+Two examples:
+- The user asks how errors flow from the API layer to the UI, across a codebase you have not read. Start a
+  scout with that question and breadth "medium", answer what else you can meanwhile, and end your turn.
+  When the report arrives, check the two or three path:line claims your answer rests on, then answer.
+- You finished a migration and want a read that is not anchored on yours. Start a reviewer with the
+  diff range, the requirement and the failure that worries you, not your verdict that it is correct.`;
 
 export const SUBAGENT_TOOL_SNIPPETS = {
 	listSubagents: "List the subagents you have started, with their status and context use",
@@ -131,8 +177,9 @@ export function placementBlock(options: {
 		lines.push(
 			`Another agent (\`${options.parentUuid}\`) started you for this work. When you stop, your final ` +
 				"message is your report to it, and it is the only part of your work it reads. Put the whole result " +
-				"there: what you found or changed, how you checked it, and anything left open or uncertain. A " +
-				"partial result is fine when you say what is missing.",
+				"there: what you found or changed, how you checked it, and anything left open or uncertain. Do the " +
+				"whole task, not more than it asks and not half of it. When part of it is blocked, finish the rest " +
+				"and say what is missing and why.",
 		);
 	}
 	if (!options.canSpawn && options.depth >= options.maxDepth) {

@@ -55,6 +55,24 @@ describe("§3 an explicit settings file", () => {
 		);
 	});
 
+	it("reads the worktrees section, lets a project override it, and checks its values", () => {
+		expect(loadSettings(project, ".pi", false, { HOME: root }).worktrees).toEqual({
+			dir: "{repo}/.pi/worktrees", baseRef: "head", branchPrefix: "taskforce/",
+		});
+		writeFileSync(config, JSON.stringify({ worktrees: { dir: "~/dev/worktrees/{repoName}", branchPrefix: "agent/" } }));
+		mkdirSync(join(project, ".pi"));
+		writeFileSync(join(project, ".pi", "pi-taskforce.json"), JSON.stringify({ worktrees: { baseRef: "fresh" } }));
+		expect(loadSettings(project, ".pi", true, { [ENV.config]: config, HOME: root }).worktrees).toEqual({
+			dir: "~/dev/worktrees/{repoName}", baseRef: "fresh", branchPrefix: "agent/",
+		});
+		writeFileSync(config, JSON.stringify({ worktrees: { baseRef: "main" } }));
+		expect(() => loadSettings(project, ".pi", false, { [ENV.config]: config, HOME: root })).toThrow(/'worktrees\.baseRef' must be "head" or "fresh"/);
+		writeFileSync(config, JSON.stringify({ worktrees: { branchPrefix: "bad..name", dir: " " } }));
+		expect(loadSettings(project, ".pi", false, { [ENV.config]: config, HOME: root }).worktrees).toMatchObject({
+			dir: "{repo}/.pi/worktrees", branchPrefix: "taskforce/",
+		});
+	});
+
 	it("rejects a relative or empty override instead of guessing a location", () => {
 		expect(() => configuredSettingsPath({ [ENV.config]: "relative.json" })).toThrow(/absolute or ~\/ path/);
 		expect(() => configuredSettingsPath({ [ENV.config]: "  " })).toThrow(/must name a settings file/);

@@ -25,6 +25,7 @@ import { FrontendHost } from "./frontend/host.js";
 import { StatsFeature } from "./stats/feature.js";
 import { ObserveFeature } from "./observe/feature.js";
 import { CHILD_ENTRY } from "./agents/records.js";
+import { settleWorktree, sweepWorktrees } from "./agents/worktree.js";
 import { ENV_IDENTITY, ENV_NO_PI_DOCS } from "./agents/supervisor.js";
 import * as prompts from "./prompts/index.js";
 import { type InheritedPrompt, Taskforce } from "./runtime.js";
@@ -225,6 +226,8 @@ export default function (pi: ExtensionAPI) {
 		// child records are known, so a transcript lookup cannot precede them.
 		frontendHost.bind(ctx.sessionManager.getSessionId() ?? null);
 		frontend.bind(ctx);
+		// §7. Worktrees a dead session left behind with no changes are removed.
+		if (tf.isRoot && features.subagents) void sweepWorktrees(tf.cwd, tf.settings.worktrees).catch(() => 0);
 		// §12. A question an earlier process asked and never finished is offered
 		// again, with the draft it had. The widget and the phone bridge are the same
 		// ones a live ask uses; only the delivery differs.
@@ -321,6 +324,10 @@ export default function (pi: ExtensionAPI) {
 		broker.cancelAll("the session it belonged to is gone");
 		// §8. A session shutdown stops this agent's children, and theirs in turn.
 		await tf.supervisor?.stopAll("the session it belongs to is shutting down");
+		// §7. Their worktrees are settled before the process goes, not left locked.
+		await Promise.all(
+			tf.children.all().flatMap((child) => (child.worktree ? [settleWorktree(child.worktree).catch(() => "kept")] : [])),
+		);
 		tf.supervisor?.cleanUp();
 	});
 

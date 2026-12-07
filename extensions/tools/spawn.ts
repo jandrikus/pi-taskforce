@@ -33,9 +33,12 @@ export function registerSpawnTools(
 	if (!registration.registerRoster) return;
 
 	const available = [...tf.catalog.byName.values()].filter((definition) => registration.allowed(definition.name));
-	const types = available.map((definition) =>
-		`${definition.name}: ${(definition.promptSnippet ?? definition.label).replace(/\s+/g, " ")}`,
-	);
+	const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+	// The parent reads when to use each type here; the child never sees these lines.
+	const types = available.map((definition) => [
+		`- ${definition.name}: ${flat(definition.promptSnippet ?? definition.label)}`,
+		...definition.promptGuidelines.map((line) => `  - ${flat(line)}`),
+	].join("\n"));
 	pi.registerTool({
 		name: "subagent",
 		label: "Subagent",
@@ -43,13 +46,14 @@ export function registerSpawnTools(
 			"Start a subagent with a complete, self-contained goal. Type selects its model, tools, " +
 			"instructions and defaults. Unless forked, it knows only what the goal tells it. Its final message " +
 			"is its report.\n\n" +
-			`Available types: ${types.length > 0 ? types.join("; ") : "none"}.`,
+			(types.length > 0 ? `Available types:\n${types.join("\n")}` : "Available types: none."),
 		promptSnippet: available.length > 0 ? "Start a typed subagent with a self-contained goal" : undefined,
 		parameters: Type.Object({
 			type: Type.Optional(Type.String({ default: "general", description: "Agent type. Default general" })),
 			advisor: Type.Optional(Type.String({ minLength: 1, description: "Grant this non-forked worker consultation with your direct design-advisor child, by uuid" })),
 			goal: Type.String({ minLength: 1, description: "Complete goal, context, constraints and how to verify the result" }),
 			fork: Type.Optional(Type.Boolean({ description: "Override the type's default. true copies your conversation into the child" })),
+			worktree: Type.Optional(Type.Boolean({ description: "true runs the child in its own git worktree and branch, from your last commit by default: your uncommitted changes are not in it. Removed again if the child changed nothing. Use it for each of two or more children that edit the same repository" })),
 		}, { additionalProperties: false }),
 		async execute(_id, params): Promise<{ content: Array<{ type: "text"; text: string }>; details: SpawnResultDetails }> {
 			const refuse = (body: string) => ({
@@ -68,6 +72,7 @@ export function registerSpawnTools(
 			const controls = {
 				...(params.advisor !== undefined ? { advisor: params.advisor } : {}),
 				fork: params.fork ?? definition.fork,
+				...(params.worktree ? { worktree: true } : {}),
 			};
 			const { text, child } = await orchestration.spawn(definition, params.goal, controls);
 			// §16. A frontend links the call to the child's own transcript through

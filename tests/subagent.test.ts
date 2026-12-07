@@ -1,3 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
 import type { TObject } from "typebox";
@@ -22,7 +27,7 @@ interface RegisteredTool {
 	}>;
 }
 
-function setup(options: { maxDepth?: number; spawnable?: string[]; registerRoster?: boolean; withPromptText?: boolean } = {}) {
+function setup(options: { maxDepth?: number; spawnable?: string[]; registerRoster?: boolean; withPromptText?: boolean; extra?: ReturnType<typeof parseDefinition>[]; cwd?: string } = {}) {
 	const tools = new Map<string, RegisteredTool>();
 	const sendMessage = vi.fn();
 	const pi = {
@@ -30,9 +35,9 @@ function setup(options: { maxDepth?: number; spawnable?: string[]; registerRoste
 		sendMessage,
 	} as unknown as ExtensionAPI;
 	const entries: AgentRecord[] = [];
-	const tf = new Taskforce("/tmp/taskforce-subagent-test", (record) => entries.push(record), { projectTrusted: false });
+	const tf = new Taskforce(options.cwd ?? "/tmp/taskforce-subagent-test", (record) => entries.push(record), { projectTrusted: false });
 	tf.identity = null;
-	tf.catalog = { byName: new Map([["general", builtinGeneral()]]), failures: [] };
+	tf.catalog = { byName: new Map([["general", builtinGeneral()], ...(options.extra ?? []).map((d) => [d.name, d] as const)]), failures: [] };
 	tf.bindSession("root-1", null);
 	const supervisor = new Supervisor({
 		cwd: tf.cwd, self: tf.self,
@@ -75,7 +80,7 @@ describe("§7 subagent", () => {
 		expect(tools.has("general")).toBe(false);
 		expect(tools.has("delegate")).toBe(false);
 		const schema = tools.get("subagent")!.parameters;
-		expect(Object.keys(schema.properties)).toEqual(["type", "advisor", "goal", "fork"]);
+		expect(Object.keys(schema.properties)).toEqual(["type", "advisor", "goal", "fork", "worktree"]);
 		expect(schema.required).toEqual(["goal"]);
 		expect(schema.properties.type!.default).toBe("general");
 		expect(Check(schema, { goal: "Do it" })).toBe(true);
@@ -110,6 +115,35 @@ describe("§7 subagent", () => {
 		expect(start).toHaveBeenCalledOnce();
 		expect(start.mock.calls[0]![0].uuid).toBe(advisor);
 		expect(start.mock.calls[0]![2]).toContain("Which layout?");
+	});
+
+	it("runs a worktree child in its own branch and removes the worktree when it changed nothing", async () => {
+		const dir = realpathSync(mkdtempSync(join(tmpdir(), "tf-spawn-wt-")));
+		try {
+			for (const args of [["init", "-q"], ["-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]]) {
+				execFileSync("git", args, { cwd: dir });
+			}
+			const { spawn, call, entries, sendMessage } = setup({ cwd: dir });
+			const text = await call("subagent", { goal: "Edit it", worktree: true });
+			const child = entries[0]!;
+			expect(child.worktree?.path).toBe(join(dir, ".pi", "worktrees", `general-${child.uuid.slice(0, 8)}`));
+			expect(child.worktree?.branch).toBe(`taskforce/general-${child.uuid.slice(0, 8)}`);
+			expect(text).toContain(`on branch \`${child.worktree!.branch}\``);
+			expect(spawn.mock.calls[0]![0].controls).toEqual({ fork: false, worktree: true });
+			expect(spawn.mock.calls[0]![0].goal).toContain(`own git worktree at ${child.worktree!.path}`);
+			expect(spawn.mock.calls[0]![0].goal).toContain(`never in ${dir}`);
+			await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+			expect(sendMessage.mock.calls[0]![0].content).toContain("changed nothing in its worktree");
+			expect(existsSync(child.worktree!.path)).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("refuses a worktree child outside a git repository", async () => {
+		const { spawn, call } = setup();
+		expect(await call("subagent", { goal: "Edit it", worktree: true })).toMatch(/needs a git repository/);
+		expect(spawn).not.toHaveBeenCalled();
 	});
 
 	it("defaults to general and records the child in the parent's session", async () => {
@@ -176,6 +210,15 @@ describe("§7 subagent", () => {
 		await call("subagent", { type: "scout", goal: "the tests", fork: false });
 		expect(spawn.mock.calls[1]![0].controls).toEqual({ fork: false });
 		expect(tools.has("scout")).toBe(false);
+	});
+
+	it("lists each type with its snippet and guidelines in the subagent description", () => {
+		const { tools } = setup({ extra: [parseDefinition([
+			"name: scout", "label: Scout", "promptSnippet: Read-only search",
+			"promptGuidelines: ['Use it for wide searches.', 'Do one grep yourself.']",
+		].join("\n"), "/scout.yml", "user")] });
+		const description = tools.get("subagent")!.description as string;
+		expect(description).toContain("- scout: Read-only search\n  - Use it for wide searches.\n  - Do one grep yourself.");
 	});
 
 	it("rejects unknown, malformed and unmigrated types before spawning", async () => {

@@ -4,6 +4,8 @@
  * still addressable after pi restarts, and the entries never reach the model.
  */
 
+import type { ChildWorktree } from "./worktree.js";
+
 export type AgentId = string;
 
 /** An agent record. It carries no live status: that is read from the run (§9). */
@@ -21,6 +23,8 @@ export interface AgentRecord {
 	/** Started from a copy of its parent's conversation (§7). */
 	forked: boolean;
 	advisor?: AgentId;
+	/** §7. The git worktree the child works in, when it was started with `worktree: true`. */
+	worktree?: ChildWorktree;
 }
 
 export const CHILD_ENTRY = "pi-taskforce-child";
@@ -83,5 +87,12 @@ function asRecord(data: unknown): AgentRecord | null {
 		depth: raw.depth,
 		forked: raw.forked === true,
 		...(typeof raw.advisor === "string" ? { advisor: raw.advisor } : {}),
+		...(asWorktree(raw.worktree) ? { worktree: raw.worktree as ChildWorktree } : {}),
 	};
+}
+
+function asWorktree(data: unknown): boolean {
+	if (!data || typeof data !== "object") return false;
+	const raw = data as Record<string, unknown>;
+	return ["path", "repo", "cwd", "branch", "base"].every((key) => typeof raw[key] === "string");
 }

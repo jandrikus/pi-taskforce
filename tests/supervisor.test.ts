@@ -165,6 +165,21 @@ describe("shared baseline on every launch path", () => {
 			});
 		}
 	}
+
+	for (const resume of [false, true]) {
+		it(`starts a worktree child in its worktree, resume=${resume}`, () => {
+			const definition = parseDefinition("name: worker\nlabel: Worker", "/tmp/worker.yml", "user");
+			const ctx = context({});
+			const supervisor = new Supervisor(ctx, hooks);
+			const build = supervisor as unknown as { buildLaunchSpec: (...args: unknown[]) => { cwd: string } };
+			const worktree = { path: "/repo/.git/wt", repo: "/repo", cwd: "/repo/.git/wt/sub", branch: "taskforce/x", base: "abc" };
+			try {
+				const child = { ...ctx.self, uuid: "child", depth: 2, worktree };
+				expect(build.buildLaunchSpec(definition, { controls: { fork: false } }, child, "task", resume ? "/tmp/child.jsonl" : undefined).cwd).toBe("/repo/.git/wt/sub");
+				expect(build.buildLaunchSpec(definition, { controls: { fork: false } }, { ...child, worktree: undefined }, "task").cwd).toBe(ctx.cwd);
+			} finally { supervisor.cleanUp(); }
+		});
+	}
 });
 
 describe("§6 the launch facts", () => {

@@ -118,9 +118,9 @@ A definition file that does not parse is skipped, and a warning at session start
 ```yaml
 name: scout                       # type identifier: letters, digits, - and _
 label: Scout                      # required
-promptSnippet: Map an unfamiliar part of the codebase and report what is where
-promptGuidelines:
-  - Use scout before touching code you have not read, not to answer questions you can answer yourself.
+promptSnippet: Map an unfamiliar part of the codebase and report what is where   # shown to the parent
+promptGuidelines:                 # shown to the parent under the type, never to the child
+  - Use scout for questions that need many searches, not for one file or one grep.
 taskTemplate: |
   {goal}
   Report what is where, and say what you did not look at.
@@ -154,6 +154,10 @@ A child that starts with a fresh context also receives this information in its f
 Neither agent needs to inspect the environment to identify the model or detect a fallback.
 A forked child inherits the parent's prompt and model, so its first prompt does not include this additional line.
 
+`promptSnippet` and `promptGuidelines` are for the parent.
+The `subagent` tool description lists each type with its snippet and, under it, its guidelines, so write them as when to use the type, when not to, and what to put in the goal.
+The child never sees them; give the child its instructions in `identity` or `appendSystemPrompt`.
+
 `taskTemplate` supports only the `{goal}` placeholder.
 If the template does not contain `{goal}`, the extension appends the goal after the template.
 
@@ -161,7 +165,7 @@ If the template does not contain `{goal}`, the extension appends the goal after 
 
 To share one design conversation, first start a `design-advisor` with `subagent` and read its report. Pass its UUID as `advisor` when starting a non-forked `worker` or `worker-sol`. That worker can call `consultAdvisor({ question })` and receives the answer as its tool result. This works with `subagents: none` and `extensions: []`. The worker cannot list, steer or close the advisor. The lead keeps ownership. If the advisor is busy, the question is not sent; retry once the current exchange finishes. An idle advisor needs its saved transcript and a free child slot to answer.
 
-`subagent` has one optional run control: `fork: true` starts the child with a copy of the parent's conversation and the same prompt to preserve the provider's cache. A finished child's report is delivered later as a follow-up message, after the current turn ends.
+`subagent` has two optional run controls. `fork: true` starts the child with a copy of the parent's conversation and the same prompt to preserve the provider's cache. `worktree: true` starts the child in its own git worktree, `<worktrees.dir>/<type>-<first 8 characters of the uuid>`, on a new branch with that name after `worktrees.branchPrefix`, from `worktrees.baseRef` (see Settings). The child starts in the parent's subdirectory inside it. Its goal names the worktree and its base, and says that a path under the parent's checkout means the same path in the worktree. The worktree is locked with the owner's host and pid while the child may use it. When a run ends, and when the session shuts down, the extension removes a worktree with no new commits and no uncommitted or untracked files, together with its branch. Otherwise it unlocks it, and the report gives the path and branch to review and merge from; the parent removes them. At the next session start, the extension also removes unchanged worktrees whose owning process on this host is gone; it leaves the ones with changes. A restarted child gets its worktree back from its branch. Outside a git repository with a commit, the start is refused. A finished child's report is delivered later as a follow-up message, after the current turn ends.
 
 ### Extensions, tools, and skills
 
@@ -414,7 +418,8 @@ The following list contains all supported settings.
 {
   "todos": { "enabled": true, "widget": true, "dir": "" },
   "subagents": { "enabled": true, "maxDepth": 3, "maxRunning": 8, "silenceTimeoutMs": 600000, "agentDirs": [], "sharedExtensions": [], "sharedTools": [] },
-  "ask": { "enabled": true, "notify": true }
+  "ask": { "enabled": true, "notify": true },
+  "worktrees": { "dir": "{repo}/.pi/worktrees", "baseRef": "head", "branchPrefix": "taskforce/" }
 }
 ```
 
@@ -434,6 +439,16 @@ The following list contains all supported settings.
 - `subagents.maxDepth` counts the root as level one.
   The default permits the root and two levels of children.
 - `subagents.maxRunning` limits the number of children that one agent can run at the same time.
+- `worktrees.dir` is the directory that holds the worktrees of `worktree: true` children.
+  `{repo}` is the root of the main checkout, also when the parent works in a linked worktree, `{repoName}` is its directory name, and a leading `~/` is the home directory.
+  The result must be an absolute path.
+  When the directory is inside the main checkout, the extension adds it to the repository's `.git/info/exclude`, so it never shows in `git status`.
+  For example, `"~/dev/worktrees/{repoName}"` puts them beside your own worktrees.
+- `worktrees.baseRef` is what a child's branch starts from.
+  `head` is the parent's current commit, so a child sees the parent's committed work on a feature branch.
+  `fresh` is the remote's default branch as last fetched (`origin/HEAD`, then `origin/main` or `origin/master`), and falls back to `HEAD` in a repository without one.
+  Neither includes the parent's uncommitted changes.
+- `worktrees.branchPrefix` comes before the worktree's name, `<type>-<first 8 characters of the child's uuid>`, to give the branch.
   Values range from 1 to 64.
 - `subagents.silenceTimeoutMs` limits how long a child can remain silent during a run before the extension stops it as unresponsive.
 - `ask.notify` enables the bell and desktop notification when a question appears.
