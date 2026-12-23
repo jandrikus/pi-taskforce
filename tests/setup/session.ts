@@ -14,7 +14,9 @@ export const modelOf = (id: string) => ({
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 100,
 }) as any;
 export const CLAUDE = modelOf("claude-opus-5-6");
-export const GPT = modelOf("gpt-6.3-astra");
+export const GPT = { ...modelOf("gpt-6.3-astra"), compat: { supportsOpenAIGrammarTools: true } };
+/** A GPT behind an API without freeform tools. */
+export const GPT_JSON = modelOf("openai/gpt-6.3-astra");
 export const DEEPSEEK = modelOf("deepseek-v4-pro");
 export const OTHER = modelOf("mimo-v2.5-pro");
 

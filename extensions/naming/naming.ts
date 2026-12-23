@@ -4,19 +4,27 @@
  * Every name is registered at load but inactive, because pi restores a resumed
  * session's tools by name before the model is known. `apply` then turns the
  * active set into the current model's names. It only ever renames an active
- * tool, so no name gives access to a tool the session does not have.
+ * tool, so no name gives access to a tool the session does not have. That holds
+ * with native names off too: the session may be from before they were.
  */
 
 import { type ExtensionAPI, formatSkillsForPrompt, type Skill } from "@earendil-works/pi-coding-agent";
 
 import { FACES } from "./faces.js";
 import { type AnyTool, type FileTool, piFileTool } from "./files.js";
-import { canonicalName, type CanonicalTool, FAMILIES, type Family, familyOf, hasShellTool, NAMES, nameFor, renderNames, SHELL_TOOLS } from "./names.js";
+import { canonicalNames, type CanonicalTool, CODEX_NEEDS, FAMILIES, type Family, familyOf, hasShellTool, NAMES, nameFor, renderNames, SHELL_TOOLS } from "./names.js";
 
 /** What a tool module needs from pi, so its tools can be registered under other names too. */
 export type ToolRegistrar = Pick<ExtensionAPI, "registerTool">;
 
 const FILE_TOOLS: readonly FileTool[] = ["read", "edit", "write"];
+
+/** What decides on a model's tools. */
+export interface NamedModel {
+	id: string;
+	/** Pi's record of what the provider's API takes. */
+	compat?: object;
+}
 
 export class Naming {
 	private readonly tools = new Map<CanonicalTool, AnyTool>();
@@ -28,9 +36,9 @@ export class Naming {
 
 	constructor(
 		private readonly pi: ExtensionAPI,
-		private readonly options: { enabled: boolean; cwd: string },
+		/** `allowed` is what a forked child may call: its active tools are its parent's. */
+		private readonly options: { enabled: boolean; cwd: string; allowed?: ReadonlySet<string> | null },
 	) {
-		if (!options.enabled) return;
 		const file = { cwd: options.cwd, autoResizeImages: () => pi.getSettings().images?.autoResize };
 		for (const tool of FILE_TOOLS) {
 			this.tools.set(tool, piFileTool(tool, file));
@@ -44,12 +52,12 @@ export class Naming {
 	add(tool: AnyTool): void {
 		this.register(tool.name, tool);
 		this.tools.set(tool.name as CanonicalTool, tool);
-		if (!this.options.enabled) return;
 		this.registerAliases(tool.name as CanonicalTool);
 	}
 
-	/** The name the current model reads for a tool. */
-	name(tool: CanonicalTool): string {
+	/** The name the current model reads for a tool, or would in a child that may only call `allowed`. */
+	name(tool: CanonicalTool, allowed?: ReadonlySet<string>): string {
+		if (allowed && this.family === "gpt" && CODEX_NEEDS[tool]?.some((needed) => !allowed.has(needed))) return tool;
 		return this.current.get(tool) ?? tool;
 	}
 
@@ -59,16 +67,24 @@ export class Naming {
 	}
 
 	/** Give the active tools the names this model knows. */
-	apply(model: { id: string } | null | undefined): void {
+	apply(model: NamedModel | null | undefined): void {
 		this.family = this.options.enabled ? familyOf(model) : null;
 		this.current.clear();
 		const available = new Map(this.pi.getAllTools().map((tool) => [tool.name, tool]));
 		const before = this.pi.getActiveTools();
 		const after: string[] = [];
-		const wantedTools = new Set(this.options.enabled ? before.map(canonicalName) : before);
+		const wantedTools = new Set(before.flatMap(canonicalNames));
 		// A resumed session can bring back an alias of a `bash` that is now excluded.
 		if (!available.has("bash")) wantedTools.delete("bash");
 		this.withShellTools(wantedTools);
+		const { allowed } = this.options;
+		const usable = (tool: CanonicalTool): boolean => {
+			const info = available.get(tool);
+			return info !== undefined && wantedTools.has(tool) && (!allowed || allowed.has(tool)) && !this.isForeign(tool, info.sourceInfo.source);
+		};
+		const freeform = (model?.compat as { supportsOpenAIGrammarTools?: boolean } | undefined)?.supportsOpenAIGrammarTools === true;
+		/** Whether this model can do a file tool's job the way Codex does. */
+		const asCodex = (tool: CanonicalTool): boolean => freeform && !!CODEX_NEEDS[tool]?.every(usable);
 		for (const canonical of wantedTools) {
 			const tool = canonical as CanonicalTool;
 			// Also drops an alias whose own tool is excluded from this session.
@@ -80,9 +96,10 @@ export class Naming {
 			}
 			// A `--tools` list may name the tool and not its alias.
 			const wanted = nameFor(tool, this.family);
-			const family = this.family && available.has(wanted) ? this.family : null;
+			const kept = this.family === "gpt" && (FILE_TOOLS as readonly string[]).includes(tool) && !asCodex(tool);
+			const family = this.family && !kept && available.has(wanted) ? this.family : null;
 			const name = family ? wanted : tool;
-			// Claude has one name for stopping a shell and stopping a subagent.
+			// Claude has one name for stopping a shell and a subagent, GPT one for `edit` and `write`.
 			if (after.includes(name)) {
 				this.current.set(tool, name);
 				continue;
@@ -111,10 +128,11 @@ export class Naming {
 
 	/**
 	 * Pi writes the skills section only next to a tool called `read` or `bash`,
-	 * and names that tool in it. With `Read` it is ours to keep.
+	 * and names that tool in it. With `Read`, or a GPT that reads through its
+	 * shell, it is ours to keep.
 	 */
 	withSkills(systemPrompt: string, skills: readonly Skill[] | undefined): string {
-		const read = this.current.has("read") ? this.name("read") : this.name("bash");
+		const read = this.current.has("read") && this.name("read") !== NAMES.read.gpt ? this.name("read") : this.name("bash");
 		if (read === "read" || read === "bash") return systemPrompt;
 		const hint = `Use the ${read} tool to load a skill's file`;
 		if (systemPrompt.includes("\n<skills>\n")) {
@@ -157,6 +175,13 @@ export class Naming {
 		const cached = this.faces.get(key);
 		if (cached) return cached;
 
+		if (face.tool) {
+			const own = { ...face.tool(), defaultActive: false };
+			for (const other of Object.keys(NAMES) as CanonicalTool[]) {
+				if (nameFor(other, family) === own.name) this.faces.set(`${family}:${other}`, own);
+			}
+			return own;
+		}
 		const name = nameFor(tool, family);
 		const render = (text: string) => renderNames(text, family, (other) => nameFor(other, family));
 		const toArgs = (params: unknown) => (face.toArgs ? face.toArgs(params) : params);

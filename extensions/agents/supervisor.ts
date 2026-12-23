@@ -82,10 +82,8 @@ export interface SupervisorContext {
 	parentModel?: () => ParentModel;
 	/** §6. pi's model registry, which a pinned model must match exactly. */
 	models?: () => ModelLookup | null;
-	/** §15. Whether a child registers its tools under its own model's names. */
-	nativeToolNames?: boolean;
 	/** §15. What this process's model calls a tool, which is also what a fork of it does. */
-	toolName?: (tool: CanonicalTool) => string;
+	toolName?: (tool: CanonicalTool, allowed?: ReadonlySet<string>) => string;
 }
 
 export interface SupervisorHooks {
@@ -372,7 +370,9 @@ export class Supervisor {
 			);
 		}
 		if (definition.tools.length > 0) {
-			blocks.push(`The pi tools you may call are: ${this.toolAllowlist(definition)!.map((name) => this.context.toolName?.(name as CanonicalTool) ?? name).join(", ")}.`);
+			const allowed = new Set(this.toolAllowlist(definition));
+			const names = new Set([...allowed].map((name) => this.context.toolName?.(name as CanonicalTool, allowed) ?? name));
+			blocks.push(`The pi tools you may call are: ${[...names].join(", ")}.`);
 		}
 		blocks.push(
 			"Any TODO lists in the conversation above are your parent's. Do not edit them; put your progress in your final message.",
@@ -458,7 +458,7 @@ export class Supervisor {
 			// parent without pi's own tools must not hand them to a child by name.
 			if (tools && own.noBuiltinTools) tools = tools.filter((name) => !BUILTIN_TOOLS.has(name));
 			// §15. The child picks its names once it knows its model, so its list has them all.
-			if (tools && this.context.nativeToolNames) tools = withEveryName(tools);
+			if (tools) tools = withEveryName(tools);
 			if (tools) args.push("--tools", tools.join(","));
 			args.push(...own.restrictions);
 			// §6. The model is always named exactly, with its provider, so pi never

@@ -16,9 +16,10 @@ export const FAMILIES: readonly Family[] = ["claude", "gpt", "deepseek"];
  * keeps its canonical name there.
  */
 export const NAMES = {
-	read: { claude: "Read", deepseek: "read" },
-	edit: { claude: "Edit", deepseek: "edit" },
-	write: { claude: "Write", deepseek: "write" },
+	// Codex reads text through the shell, and has one tool for what `edit` and `write` do.
+	read: { claude: "Read", gpt: "view_image", deepseek: "read" },
+	edit: { claude: "Edit", gpt: "apply_patch", deepseek: "edit" },
+	write: { claude: "Write", gpt: "apply_patch", deepseek: "write" },
 	subagent: { claude: "Agent", gpt: "spawn_agent", deepseek: "subagent" },
 	messageSubagent: { claude: "SendMessage", gpt: "followup_task", deepseek: "send_message" },
 	listSubagents: { claude: "ListAgents", gpt: "list_agents", deepseek: "list_agents" },
@@ -59,13 +60,27 @@ export function canonicalName(name: string): string {
 	return CANONICAL.get(name) ?? name;
 }
 
+/** The tools whose permission a call under this name needs. A patch both creates and changes files. */
+export function canonicalNames(name: string): string[] {
+	return name === NAMES.edit.gpt ? ["edit", "write"] : [canonicalName(name)];
+}
+
+/** What an agent must be allowed for Codex's version of a file tool to do the same job. */
+export const CODEX_NEEDS: Partial<Record<CanonicalTool, readonly CanonicalTool[]>> = {
+	read: ["read", "bash"],
+	edit: ["edit", "write"],
+	write: ["edit", "write"],
+};
+
 /** Every name the listed tools can have, so an allowlist admits the one the model gets. */
 export function withEveryName(tools: readonly string[]): string[] {
 	const out = new Set<string>();
 	for (const tool of tools) {
 		out.add(tool);
 		if (!Object.hasOwn(NAMES, tool)) continue;
-		for (const name of Object.values(NAMES[tool as CanonicalTool])) out.add(name);
+		for (const name of Object.values(NAMES[tool as CanonicalTool])) {
+			if (name !== NAMES.edit.gpt || canonicalNames(name).every((needed) => tools.includes(needed))) out.add(name);
+		}
 	}
 	return [...out];
 }

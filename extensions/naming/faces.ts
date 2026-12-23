@@ -11,11 +11,14 @@ import { Type, type TSchema } from "typebox";
 import { BACKGROUND_DESCRIPTION, BASH_DESCRIPTION, TIMEOUT_DESCRIPTION } from "../tools/shells.js";
 import { type AnyTool, numberLines, replaceAllEdits } from "./files.js";
 import type { CanonicalTool, Family } from "./names.js";
+import { applyPatchTool } from "./patch.js";
 
 /** Arguments of any of the tools below. */
 type Args = any;
 
 export interface Face {
+	/** A tool of its own, where a family does the job in another way. Nothing else applies then. */
+	tool?: () => AnyTool;
 	/** Left out: the tool keeps its parameters and only the name differs. */
 	parameters?: TSchema;
 	toArgs?: (params: Args) => Args;
@@ -99,6 +102,24 @@ function writeFace(name: string): Face {
 		toArgs: (params) => ({ path: params?.file_path, content: params?.content }),
 	};
 }
+
+/** An image Pi has shown or, with a note why not, left out. */
+const isImage = (part: { type: string; text?: string }) => part.type === "image" || /^Read image file .+ \[image\/[a-z.+-]+\]/.test(part.text ?? "");
+
+const viewImage: Face = {
+	parameters: Type.Object({ path: text("Local filesystem path to an image file.") }, strict),
+	description:
+		"View a local image file from the filesystem when visual inspection is needed. Use this for images already available on disk.",
+	snippet: "View a local image file",
+	guidelines: [],
+	async execute(tool, id, params, signal, onUpdate, ctx) {
+		const result = await tool.execute(id, { path: params.path }, signal, onUpdate, ctx);
+		if (!result.content.some(isImage)) throw new Error(`${params.path} is not an image. Read text files with the shell.`);
+		return result;
+	},
+};
+
+const patch: Face = { tool: applyPatchTool };
 
 const tabbed = (number: number, line: string) => `${number}\t${line}`;
 const coloned = (number: number, line: string) => `${number}: ${line}`;
@@ -336,9 +357,9 @@ function stopFace(field: string): Face {
 const same: Face = {};
 
 export const FACES: { [T in CanonicalTool]: Partial<Record<Family, Face>> } = {
-	read: { claude: readFace("Read", tabbed, "`number<tab>line`"), deepseek: readFace("read", coloned, "`number: line`") },
-	edit: { claude: editFace("Edit"), deepseek: editFace("edit") },
-	write: { claude: writeFace("Write"), deepseek: writeFace("write") },
+	read: { claude: readFace("Read", tabbed, "`number<tab>line`"), gpt: viewImage, deepseek: readFace("read", coloned, "`number: line`") },
+	edit: { claude: editFace("Edit"), gpt: patch, deepseek: editFace("edit") },
+	write: { claude: writeFace("Write"), gpt: patch, deepseek: writeFace("write") },
 	subagent: agent,
 	messageSubagent: {
 		claude: addressed("to", { summary: Type.Optional(text("A 5-10 word label for the call; the child does not read it")), message }),

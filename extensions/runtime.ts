@@ -64,7 +64,7 @@ export class Taskforce {
 	/** §8. The tool limits this process started under, read once, here, at load. */
 	readonly toolLimits: ToolLimits;
 	/** §15. What the current model calls a tool; its own name until the session knows the model. */
-	toolName: (tool: CanonicalTool) => string = (tool) => tool;
+	toolName: (tool: CanonicalTool, allowed?: ReadonlySet<string>) => string = (tool) => tool;
 	/** §17. This agent's shell commands; `null` while the feature is off. */
 	shells: Shells | null = null;
 
@@ -182,8 +182,7 @@ export class Taskforce {
 				inheritedPrompt: options.ownPrompt,
 				parentModel: options.parentModel,
 				models: options.models,
-				nativeToolNames: this.settings.tools.naming === "native",
-				toolName: (tool) => this.toolName(tool),
+				toolName: (tool, allowed) => this.toolName(tool, allowed),
 			},
 			options.hooks,
 		);

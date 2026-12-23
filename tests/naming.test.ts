@@ -11,7 +11,7 @@ import { ENV } from "../extensions/agents/env.js";
 import { FACES } from "../extensions/naming/faces.js";
 import { addFileOps } from "../extensions/naming/files.js";
 import { canonicalName, FAMILIES, familyOf, hasShellTool, NAMES, renderNames, SHELL_TOOLS, withEveryName } from "../extensions/naming/names.js";
-import { type Call, CLAUDE, DEEPSEEK, GPT, OTHER, root, start } from "./setup/session.js";
+import { type Call, CLAUDE, DEEPSEEK, GPT, GPT_JSON, OTHER, root, start } from "./setup/session.js";
 
 const SHARED = ["listSubagents", "messageSubagent", "closeSubagent", "subagent", "ask", "answer_subagent"] as const;
 const named = (family: "claude" | "gpt" | "deepseek" | null, tools: readonly string[]) =>
@@ -21,11 +21,13 @@ const named = (family: "claude" | "gpt" | "deepseek" | null, tools: readonly str
 describe("§15 the name table", () => {
 	it("traces every name back to one tool", () => {
 		for (const [tool, names] of Object.entries(NAMES)) {
-			// Claude stops a shell with the tool that closes a subagent.
-			for (const name of Object.values(names)) expect(canonicalName(name)).toBe(name === "TaskStop" ? "closeSubagent" : tool);
-			expect(withEveryName([tool])).toEqual([...new Set([tool, ...Object.values(names)])]);
+			// Claude stops a shell with the tool that closes a subagent, and GPT writes with the one that edits.
+			const shared: Record<string, string> = { TaskStop: "closeSubagent", apply_patch: "edit" };
+			for (const name of Object.values(names)) expect(canonicalName(name)).toBe(shared[name] ?? tool);
+			expect(withEveryName([tool])).toEqual([...new Set([tool, ...Object.values(names)])].filter((name) => name !== "apply_patch"));
 		}
 		expect(canonicalName("grep")).toBe("grep");
+		expect(withEveryName(["edit", "write"])).toContain("apply_patch");
 	});
 
 	it("knows a family from the model id, whoever serves it", () => {
@@ -79,7 +81,7 @@ describe("§15 what the provider is sent", () => {
 		const { run, seen, session } = await start(CLAUDE, { naming: "pi" });
 		await run();
 		expect([...seen[0]!.tools].sort()).toEqual(named(null, ["read", "bash", "edit", "write", ...SHARED]));
-		expect(session.getAllTools().map((tool: any) => tool.name)).not.toContain("Read");
+		expect(session.getActiveToolNames()).not.toContain("Read");
 	});
 
 	it("follows a model switch, and a resumed session, without doubles", async () => {
@@ -123,6 +125,109 @@ describe("§15 what the provider is sent", () => {
 			expect(seen[0]!.system.split("<available_skills>")).toHaveLength(2);
 			expect(seen[0]!.system).toContain("Use the Read tool to load a skill's file");
 		}
+	});
+});
+
+describe("§15 the file tools of GPT", () => {
+	const FILES = ["read", "edit", "write", "view_image", "apply_patch"];
+	const fileTools = async (model: any, options: Parameters<typeof start>[1] = {}) => {
+		const { run, seen } = await start(model, options);
+		await run();
+		return seen[0]!.tools.filter((name) => FILES.includes(name)).sort();
+	};
+
+	it("replaces a tool only where Codex's does the same job", async () => {
+		expect(await fileTools(GPT)).toEqual(["apply_patch", "view_image"]);
+		expect(await fileTools(GPT_JSON)).toEqual(["edit", "read", "write"]);
+		// Without a shell nothing else reads text, and a patch does more than either tool alone.
+		expect(await fileTools(GPT, { session: { tools: withEveryName(["read"]) } })).toEqual(["read"]);
+		expect(await fileTools(GPT, { session: { tools: withEveryName(["read", "bash", "edit"]) } })).toEqual(["edit", "view_image"]);
+		expect(await fileTools(GPT, { session: { excludeTools: ["write"] } })).toEqual(["edit", "view_image"]);
+		expect(await fileTools(GPT, { session: { tools: ["read", "bash", "edit", "write"] } })).toEqual(["edit", "read", "write"]);
+	});
+
+	it("does not bring an excluded tool back through a resumed session", async () => {
+		const first = await start(GPT);
+		await first.run();
+		const again = await start(GPT, { sm: first.sessionManager, session: { excludeTools: ["write"] } });
+		await again.run();
+		expect(again.seen[0]!.tools).not.toContain("apply_patch");
+		expect(again.seen[0]!.tools).not.toContain("write");
+	});
+
+	it("gives a resumed session pi's names once native names are off", async () => {
+		const plain = await start(OTHER, { naming: "pi" });
+		await plain.run();
+		for (const model of [CLAUDE, GPT, DEEPSEEK]) {
+			const first = await start(model, { naming: "native" });
+			await first.run();
+			const again = await start(model, { naming: "pi", sm: first.sessionManager });
+			await again.run();
+			expect([...again.seen[0]!.tools].sort()).toEqual([...plain.seen[0]!.tools].sort());
+			expect(again.seen[0]!.system).not.toMatch(/apply_patch|exec_command|AskUserQuestion/);
+		}
+	});
+
+	it("gives a fork that may not use Codex's version pi's own tool", async () => {
+		const parent = await start(GPT);
+		await parent.run();
+		expect(parent.seen[0]!.tools).toEqual(expect.arrayContaining(["apply_patch", "view_image"]));
+		const fork = async (...tools: string[]) => {
+			vi.stubEnv(ENV.agentId, "child");
+			vi.stubEnv(ENV.parentId, "root");
+			vi.stubEnv(ENV.agentType, "general");
+			vi.stubEnv(ENV.depth, "2");
+			vi.stubEnv(ENV.forked, "1");
+			vi.stubEnv(ENV.tools, JSON.stringify(tools));
+			try {
+				return await start(GPT, { sm: parent.sessionManager });
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		};
+		// With all of them it keeps its parent's tools, and so the provider's cache.
+		const full = await fork("read", "bash", "edit", "write");
+		await full.run();
+		expect(full.seen[0]!.tools).toEqual(parent.seen[0]!.tools);
+		writeFileSync(join(root, "a.txt"), "one\n");
+		const { run, seen } = await fork("read", "edit");
+		const [read] = await run({ name: "read", arguments: { path: join(root, "a.txt") } });
+		const [edit, write, shell] = await run(
+			{ name: "edit", arguments: { path: join(root, "a.txt"), edits: [{ oldText: "one", newText: "two" }] } },
+			{ name: "write", arguments: { path: join(root, "b.txt"), content: "no" } },
+			{ name: "exec_command", arguments: { cmd: "echo no" } },
+		);
+		expect(seen[0]!.tools).not.toContain("apply_patch");
+		expect(seen[0]!.tools).not.toContain("view_image");
+		expect(read).toMatchObject({ error: false });
+		expect(read!.text).toContain("one");
+		expect(edit).toMatchObject({ error: false });
+		expect(write!.text).toContain("is not one of the tools this subagent may call: read, edit.");
+		expect(shell!.text).toContain("is not one of the tools this subagent may call");
+	});
+
+	it("tells GPT to load skills through its shell", async () => {
+		const { run, seen } = await start(GPT, { skill: true });
+		await run();
+		expect(seen[0]!.system.split("<available_skills>")).toHaveLength(2);
+		expect(seen[0]!.system).toContain("Use the exec_command tool to load a skill's file");
+	});
+
+	it("patches files, and shows images only", async () => {
+		const { run, session } = await start(GPT);
+		writeFileSync(join(root, "a.txt"), "one\n");
+		const [done] = await run({ name: "apply_patch", arguments: { input: "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+1\n*** End Patch\n" } });
+		expect(done).toEqual({ error: false, text: "Success. Updated the following files:\nM a.txt" });
+		expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("1\n");
+		expect((session.messages.findLast((m: any) => m.role === "toolResult") as any).details.files).toMatchObject([{ path: "a.txt", status: "modified" }]);
+		const [failed] = await run({ name: "apply_patch", arguments: { input: "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+1\n*** End Patch\n" } });
+		expect(failed).toEqual({ error: true, text: "apply_patch failed: Failed to find expected lines in a.txt:\none" });
+
+		const [text] = await run({ name: "view_image", arguments: { path: join(root, "a.txt") } });
+		expect(text).toEqual({ error: true, text: `${join(root, "a.txt")} is not an image. Read text files with the shell.` });
+		writeFileSync(join(root, "a.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+		const [image] = await run({ name: "view_image", arguments: { path: join(root, "a.png") } });
+		expect(image!.error).toBe(false);
 	});
 });
 
@@ -174,11 +279,11 @@ describe("§15 compaction", () => {
 		const call = (name: string, args: object) => ({ role: "assistant", content: [{ type: "toolCall", id: "c", name, arguments: args }] });
 		const fileOps = { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() };
 		addFileOps({
-			messagesToSummarize: [call("Read", { file_path: "a" }), call("edit", { file_path: "b" }), call("Agent", { prompt: "p" }), { role: "user", content: "x" }],
+			messagesToSummarize: [call("Read", { file_path: "a" }), call("edit", { file_path: "b" }), call("Agent", { prompt: "p" }), call("view_image", { path: "i.png" }), call("apply_patch", { input: "*** Begin Patch\n*** Add File: n\n+x\n*** Update File: o\n*** Move to: m\n*** End Patch" }), { role: "user", content: "x" }],
 			turnPrefixMessages: [call("Write", { file_path: "c" }), call("Read", {})],
 			fileOps,
 		} as never);
-		expect(fileOps).toEqual({ read: new Set(["a"]), edited: new Set(["b"]), written: new Set(["c"]) });
+		expect(fileOps).toEqual({ read: new Set(["a", "i.png"]), edited: new Set(["b", "m"]), written: new Set(["n", "c"]) });
 	});
 });
 

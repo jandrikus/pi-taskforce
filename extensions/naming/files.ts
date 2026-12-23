@@ -18,6 +18,7 @@ import {
 import type { TSchema } from "typebox";
 
 import { canonicalName } from "./names.js";
+import { patchFiles } from "./patch.js";
 
 type Definition = ToolDefinition<TSchema, any, any>;
 type Loose<F> = F extends (first: any, ...rest: infer R) => infer Result ? (first: any, ...rest: R) => Result : never;
@@ -124,7 +125,7 @@ export async function replaceAllEdits(
 
 /**
  * Pi lists the files a compacted stretch read and changed, but knows only calls
- * with a `path`. This adds the ones made with a `file_path`.
+ * with a `path` under its own names. This adds the others.
  */
 export function addFileOps(preparation: SessionBeforeCompactEvent["preparation"]): void {
 	const { fileOps } = preparation;
@@ -133,7 +134,12 @@ export function addFileOps(preparation: SessionBeforeCompactEvent["preparation"]
 		if (message.role !== "assistant") continue;
 		for (const block of message.content) {
 			if (block.type !== "toolCall") continue;
-			const path = (block.arguments as { file_path?: unknown } | undefined)?.file_path;
+			const args = block.arguments as { file_path?: unknown; path?: unknown; input?: unknown } | undefined;
+			if (block.name === "apply_patch") {
+				for (const { type, path, moveTo } of patchFiles(args?.input)) (type === "add" ? fileOps.written : fileOps.edited).add(moveTo ?? path);
+				continue;
+			}
+			const path = block.name === "view_image" ? args?.path : args?.file_path;
 			if (typeof path === "string") sets[canonicalName(block.name)]?.add(path);
 		}
 	}
