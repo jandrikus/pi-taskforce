@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ENV } from "../extensions/agents/env.js";
 import taskforce from "../extensions/index.js";
@@ -132,6 +132,19 @@ describe("§15 what the provider is sent", () => {
 		const own = new Set(seen[0]!.tools);
 		for (const name of ["listSubagents", "messageSubagent", "closeSubagent", "spawn_agent", "SendMessage", "followup_task", "send_message", "TaskStop"]) {
 			if (!own.has(name)) expect(seen[0]!.system).not.toContain(name);
+		}
+	});
+
+	it("asks pi-claude-code for unprefixed names, unless told otherwise", async () => {
+		const key = "PI_CLAUDE_CODE_NATIVE_TOOL_NAMES";
+		try {
+			for (const [naming, before, after] of [["native", undefined, "1"], ["native", "0", "0"], ["pi", undefined, undefined]] as const) {
+				vi.stubEnv(key, before);
+				await start(CLAUDE, { naming });
+				expect(process.env[key]).toBe(after);
+			}
+		} finally {
+			vi.unstubAllEnvs();
 		}
 	});
 

@@ -136,6 +136,8 @@ export default function (pi: ExtensionAPI) {
 
 	// §15. Every tool below is registered through this, so it also has the names of
 	// each model family; the session's model decides which one is active.
+	// pi-claude-code otherwise puts `mcp__pi__` before every name. An explicit value wins; children inherit it.
+	if (tf.settings.tools.naming === "native") process.env.PI_CLAUDE_CODE_NATIVE_TOOL_NAMES ??= "1";
 	const naming = new Naming(pi, { enabled: tf.settings.tools.naming === "native", cwd: tf.cwd });
 	tf.toolName = (tool) => naming.name(tool);
 	// A model changed during a run finishes it under the names its prompt uses.

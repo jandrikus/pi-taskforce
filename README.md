@@ -456,6 +456,8 @@ The following list contains all supported settings.
 - `tools.naming` is what each model reads as the tools' names and parameters.
   `native` gives Claude the ones of Claude Code, GPT those of Codex and DeepSeek those of DeepSeek Harness, chosen from the model's id; other models get the names in this README.
   It covers this extension's tools, and Pi's `read`, `edit` and `write` for Claude and DeepSeek.
+  It also sets `PI_CLAUDE_CODE_NATIVE_TOOL_NAMES=1`, unless the variable is already set.
+  The fork `jandrikus/pi-claude-code` reads it and sends the names without the `mcp__pi__` prefix.
   Agent definitions, `--tools` and the settings accept the names in this README whatever the model is; `extensions/naming/names.ts` has the table.
   A root started with a `--tools` list that names only `read` keeps `read`, because the list does not admit `Read`.
   `pi` gives every model the names in this README.
