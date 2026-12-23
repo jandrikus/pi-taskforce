@@ -55,6 +55,7 @@ export interface FeatureSwitches {
 	todos: boolean;
 	subagents: boolean;
 	ask: boolean;
+	shells: boolean;
 }
 
 export interface ChildIdentity {
@@ -119,7 +120,7 @@ export function readChildIdentity(source: NodeJS.ProcessEnv = process.env): Chil
 }
 
 function readFeatures(raw: string | undefined): FeatureSwitches {
-	const fallback: FeatureSwitches = { todos: true, subagents: true, ask: true };
+	const fallback: FeatureSwitches = { todos: true, subagents: true, ask: true, shells: true };
 	if (!raw) return fallback;
 	try {
 		const parsed = JSON.parse(raw) as Partial<FeatureSwitches>;
@@ -127,6 +128,7 @@ function readFeatures(raw: string | undefined): FeatureSwitches {
 			todos: parsed.todos !== false,
 			subagents: parsed.subagents !== false,
 			ask: parsed.ask !== false,
+			shells: parsed.shells !== false,
 		};
 	} catch {
 		return fallback;

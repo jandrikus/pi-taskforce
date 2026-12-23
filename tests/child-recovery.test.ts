@@ -533,7 +533,7 @@ describe("§12 a restarted child", () => {
 					depth: 1,
 					forked: false,
 				},
-				features: { todos: false, subagents: true, ask: true },
+				features: { todos: false, subagents: true, ask: true, shells: true },
 				maxDepth: 3,
 				maxRunning: 4,
 				sharedExtensions: [probe],

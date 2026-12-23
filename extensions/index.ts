@@ -29,7 +29,7 @@ import { CHILD_ENTRY } from "./agents/records.js";
 import { settleWorktree, sweepWorktrees } from "./agents/worktree.js";
 import { ENV_IDENTITY, ENV_NO_PI_DOCS } from "./agents/supervisor.js";
 import { addFileOps } from "./naming/files.js";
-import { canonicalName, type CanonicalTool } from "./naming/names.js";
+import { canonicalName, type CanonicalTool, withEveryName } from "./naming/names.js";
 import { Naming } from "./naming/naming.js";
 import * as prompts from "./prompts/index.js";
 import { type InheritedPrompt, Taskforce } from "./runtime.js";
@@ -38,14 +38,21 @@ import { copyOpenLists, TodoWatcher } from "./todos/watcher.js";
 import { ANSWER_ENTRY } from "./ask/journal.js";
 import { projectAskAnswers } from "./ask/recovery.js";
 import type { ContextMessage } from "./ask/recovery.js";
+import { Notices, SHELL_MESSAGE } from "./shells/notices.js";
+import { outcome, Shells } from "./shells/shells.js";
 import { registerAskTools } from "./tools/ask.js";
 import { registerConsult } from "./tools/consult.js";
+import { registerShellTools } from "./tools/shells.js";
 import { registerSpawnTools } from "./tools/spawn.js";
 import { registerSubagentTools } from "./tools/subagents.js";
 import { listingText, TodoWidget } from "./ui/todos.js";
 
 const EXTENSION_ENTRY = fileURLToPath(import.meta.url);
 const QUESTION_MESSAGE = "pi-taskforce-question";
+/** §17. Notes which background shells a session started and which of them ended. */
+const SHELL_ENTRY = "pi-taskforce-shell";
+/** A waiting subagent says so, or its parent would take the silence for a hang. */
+const SHELL_HEARTBEAT_MS = 5000;
 
 export default function (pi: ExtensionAPI) {
 	const tf = new Taskforce(process.cwd(), (record) => pi.appendEntry(CHILD_ENTRY, record));
@@ -87,6 +94,7 @@ export default function (pi: ExtensionAPI) {
 		try {
 			todoWidget?.refresh(ctxRef);
 			refreshRunWidget(tf, ctxRef);
+			refreshShellStatus(tf, ctxRef);
 			refreshQuestionStatus(
 				ctxRef,
 				broker.waitingCount + broker.recoveredCount,
@@ -152,6 +160,37 @@ export default function (pi: ExtensionAPI) {
 		});
 	}
 	registerConsult(naming.registrar);
+	// §17. The process that waits for its shells: a subagent, or a run without a user.
+	const notices = new Notices(pi);
+	const unattended = (ctx: ExtensionContext): boolean => !tf.isRoot || ctx.mode === "print" || ctx.mode === "json";
+	// pi's own `bash` is switched off, so ours is not there either.
+	if (features.shells && !tf.toolLimits.noBuiltinTools) {
+		tf.shells = new Shells({
+			notify: (shell, text) => {
+				try {
+					notices.add(text, { shell: shell.id, title: shell.title, kind: shell.kind, status: shell.status });
+				} catch {
+					// The session has been replaced, and nobody is left to tell.
+				}
+			},
+			changed: (shell) => {
+				try {
+					pi.appendEntry(SHELL_ENTRY, { id: shell.id, title: shell.title, running: shell.status === "running" });
+				} catch {
+					// The session has been replaced; its successor reports the shell as gone.
+				}
+				onChange();
+			},
+		});
+		registerShellTools(naming.registrar, {
+			cwd: tf.cwd, shells: tf.shells, unattended, toolName: tf.toolName,
+			pi: () => {
+				const settings = pi.getSettings();
+				return { shellPath: settings.shellPath, commandPrefix: settings.shellCommandPrefix };
+			},
+		});
+	}
+	let heartbeat: ReturnType<typeof setInterval> | null = null;
 	registerAskTools(naming.registrar, broker, { ask: features.ask });
 	costs?.register(pi);
 	stats?.register(pi);
@@ -258,6 +297,22 @@ export default function (pi: ExtensionAPI) {
 				"warning",
 			);
 		}
+		if (tf.shells) {
+			const gone = lostShells(ctx.sessionManager.getBranch());
+			if (gone.length > 0) {
+				for (const { id, title } of gone) pi.appendEntry(SHELL_ENTRY, { id, title, running: false });
+				pi.sendMessage(
+					{
+						customType: SHELL_MESSAGE,
+						content: `These background commands ended with the session that started them, and are not running: ${gone.map(({ id, title }) => `${id} (${title})`).join(", ")}. Start again what you still need.`,
+						display: true,
+						details: { lost: gone.map(({ id }) => id) },
+					},
+					{ triggerTurn: false },
+				);
+			}
+			if (!tf.isRoot) heartbeat = setInterval(() => refreshShellStatus(tf, ctxRef), SHELL_HEARTBEAT_MS);
+		}
 		costs?.bind(ctx);
 		stats?.bind(ctx);
 		observe?.bind(ctx);
@@ -305,8 +360,9 @@ export default function (pi: ExtensionAPI) {
 	const forkAllowlist = tf.identity?.forked ? tf.toolLimits.enforced : null;
 	if (forkAllowlist) {
 		const allowed = new Set(forkAllowlist.map(canonicalName));
+		const names = new Set(withEveryName([...allowed]));
 		pi.on("tool_call", async (event) => {
-			if (allowed.has(canonicalName(event.toolName))) return undefined;
+			if (names.has(event.toolName) || allowed.has(canonicalName(event.toolName))) return undefined;
 			return {
 				block: true,
 				reason:
@@ -327,6 +383,8 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", async () => {
 		ctxRef = null;
+		if (heartbeat) clearInterval(heartbeat);
+		const shellsClosed = tf.shells?.close();
 		todos?.stop();
 		costs?.dispose();
 		stats?.dispose();
@@ -347,6 +405,7 @@ export default function (pi: ExtensionAPI) {
 		await Promise.all(
 			tf.children.all().flatMap((child) => (child.worktree ? [settleWorktree(child.worktree).catch(() => "kept")] : [])),
 		);
+		await shellsClosed;
 		tf.supervisor?.cleanUp();
 	});
 
@@ -394,6 +453,7 @@ export default function (pi: ExtensionAPI) {
 	// §10. A report has reached this agent once its message is in the transcript.
 	pi.on("message_end", async (event) => {
 		const message = event.message;
+		if (message.role === "custom" && message.customType === SHELL_MESSAGE) notices.delivered(message.details);
 		if (message.role !== "custom" || message.customType !== REPORT_MESSAGE) return;
 		const agentId = (message.details as { agentId?: unknown } | undefined)?.agentId;
 		if (typeof agentId === "string") orchestration.reportDelivered(agentId);
@@ -438,6 +498,12 @@ export default function (pi: ExtensionAPI) {
 		costs?.refresh();
 	});
 
+	// §17. `pi -p` exits when the agent settles, so it waits here for a notice.
+	pi.on("agent_before_settle", async (_event, ctx) => {
+		if (!tf.shells || (ctx.mode !== "print" && ctx.mode !== "json")) return;
+		await notices.wait(() => tf.shells!.running.length === 0 || ctx.hasPendingMessages());
+	});
+
 	pi.on("agent_settled", async (event, ctx) => {
 		ctxRef = ctx;
 		if (renameTo) naming.apply(renameTo);
@@ -447,6 +513,7 @@ export default function (pi: ExtensionAPI) {
 		// §10. A run that settles normally has drained its follow-ups. After an abort
 		// they stay queued for the next run, so the marks stay too.
 		if (!event.aborted) orchestration.forgetQueuedReports();
+		notices.settled(event.aborted, ctx);
 		onChange();
 		costs?.refresh();
 
@@ -461,6 +528,8 @@ export default function (pi: ExtensionAPI) {
 		// §8. A child with running children stays up, and their reports wake it.
 		// Otherwise it has finished, and its last message is its report.
 		if ((tf.supervisor?.liveRuns.length ?? 0) > 0) return;
+		// §17. The same goes for its shells and what they still have to say.
+		if ((tf.shells?.running.length ?? 0) > 0 || notices.pending) return;
 		ctx.shutdown();
 	});
 
@@ -544,6 +613,35 @@ export default function (pi: ExtensionAPI) {
 		});
 	}
 
+	if (tf.shells) {
+		const shells = tf.shells;
+		pi.registerCommand("shells", {
+			description: "List the background commands; /shells stop <id> or /shells stop all ends them",
+			getArgumentCompletions: (prefix) =>
+				["stop all", ...shells.running.map((shell) => `stop ${shell.id}`)]
+					.filter((value) => value.startsWith(prefix))
+					.map((value) => ({ value, label: value })),
+			handler: async (args, ctx) => {
+				ctxRef = ctx;
+				const running = shells.running;
+				const [action, id] = args.trim().split(/\s+/);
+				if (!action) {
+					const lines = running.map((shell) => `${shell.id}  ${shell.title}  ${outcome(shell)}\n    ${shell.file}`);
+					ctx.ui.notify(lines.length > 0 ? lines.join("\n") : "pi-taskforce: no background command is running.", "info");
+					return;
+				}
+				const chosen = id === "all" ? running : running.filter((shell) => shell.id === id);
+				if (action !== "stop" || chosen.length === 0) {
+					ctx.ui.notify("pi-taskforce: usage: /shells [stop <id>|stop all]", "info");
+					return;
+				}
+				// The model did not do this, so it is told.
+				await Promise.all(chosen.map((shell) => shells.stop(shell, "the user stopped it", { notify: true })));
+				ctx.ui.notify(`pi-taskforce: stopped ${chosen.length} background command${chosen.length === 1 ? "" : "s"}.`, "info");
+			},
+		});
+	}
+
 	// §12. A question can be put away to read the transcript behind it. This
 	// brings it back with every answer and its position intact.
 	pi.registerShortcut("alt+q", {
@@ -587,7 +685,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// Reports and questions are shown in the transcript under their own label.
-	for (const customType of [REPORT_MESSAGE, QUESTION_MESSAGE]) {
+	for (const customType of [REPORT_MESSAGE, QUESTION_MESSAGE, SHELL_MESSAGE]) {
 		pi.registerMessageRenderer(customType, (message, _options, theme) => {
 			const body = typeof message.content === "string" ? message.content : "";
 			return new Text(theme.fg("muted", body), 0, 0);
@@ -610,6 +708,27 @@ function refreshQuestionStatus(ctx: ExtensionContext | null, count: number, hidd
 	if (hidden > 0) parts.push(`${hidden} question${hidden === 1 ? "" : "s"} put away · Alt+Q to open`);
 	if (count > 0) parts.push(`${count} question${count === 1 ? "" : "s"} waiting`);
 	ctx.ui.setStatus("pi-taskforce-questions", parts.length > 0 ? parts.join(" · ") : undefined);
+}
+
+/** §17. How many background commands run. In a subagent it also shows its parent that it is alive. */
+function refreshShellStatus(tf: Taskforce, ctx: ExtensionContext | null): void {
+	const running = tf.shells?.running ?? [];
+	if (!ctx || (running.length === 0 && !shellStatusShown)) return;
+	shellStatusShown = running.length > 0;
+	const text = `${running.length} background command${running.length === 1 ? "" : "s"}`;
+	ctx.ui.setStatus("pi-taskforce-shells", running.length === 0 ? undefined : tf.isRoot ? text : `${text}: ${running.map(outcome).join(", ")}`);
+}
+let shellStatusShown = false;
+
+/** §17. Shells this branch started whose end it never recorded: they went with their process. */
+function lostShells(branch: readonly unknown[]): Array<{ id: string; title: string }> {
+	const open = new Map<string, string>();
+	for (const entry of branch as Array<{ type?: string; customType?: string; data?: { id?: unknown; title?: unknown; running?: unknown } }>) {
+		if (entry.type !== "custom" || entry.customType !== SHELL_ENTRY || typeof entry.data?.id !== "string") continue;
+		if (entry.data.running) open.set(entry.data.id, String(entry.data.title ?? ""));
+		else open.delete(entry.data.id);
+	}
+	return [...open].map(([id, title]) => ({ id, title }));
 }
 
 const RUN_WIDGET_KEY = "pi-taskforce-runs";

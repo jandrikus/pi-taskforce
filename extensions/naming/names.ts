@@ -26,14 +26,32 @@ export const NAMES = {
 	ask: { claude: "AskUserQuestion", gpt: "request_user_input", deepseek: "ask_user_question" },
 	// No harness has these two, so they follow the family's style.
 	answer_subagent: { claude: "AnswerSubagent", gpt: "answer_subagent", deepseek: "answer_subagent" },
+	bash: { claude: "Bash", gpt: "exec_command", deepseek: "bash" },
+	monitor: { claude: "Monitor", gpt: "monitor", deepseek: "monitor" },
+	readShell: { gpt: "write_stdin", deepseek: "job_output" },
+	// Claude Code stops a shell and an agent with the same tool, so the name stands
+	// for `closeSubagent`, which takes both. This one has it where that is missing.
+	stopShell: { claude: "TaskStop", deepseek: "job_kill" },
 	consultAdvisor: { claude: "ConsultAdvisor", gpt: "consult_advisor", deepseek: "consult_advisor" },
 } as const satisfies Record<string, Partial<Record<Family, string>>>;
 
 export type CanonicalTool = keyof typeof NAMES;
 
+/** §17. The tools that come with `bash`, and are never there without it. */
+export const SHELL_TOOLS = ["monitor", "readShell", "stopShell"] as const satisfies readonly CanonicalTool[];
+
+/** Whether a model gets one of them: some harnesses do without. */
+export function hasShellTool(tool: (typeof SHELL_TOOLS)[number], family: Family | null): boolean {
+	// GPT stops a shell with an interrupt through `write_stdin`; others read the output file.
+	if (tool === "readShell") return family === "gpt" || family === "deepseek";
+	return tool === "monitor" || family !== "gpt";
+}
+
 const CANONICAL = new Map<string, CanonicalTool>();
 for (const [canonical, names] of Object.entries(NAMES) as Array<[CanonicalTool, Partial<Record<Family, string>>]>) {
-	for (const name of [canonical, ...(Object.values(names) as string[])]) CANONICAL.set(name, canonical);
+	for (const name of [canonical, ...(Object.values(names) as string[])]) {
+		if (!CANONICAL.has(name)) CANONICAL.set(name, canonical);
+	}
 }
 
 /** The canonical name of a tool, whichever family's name it is given. Other tools keep theirs. */
@@ -78,10 +96,11 @@ const RUN_CONTROLS: Record<Family, Record<string, string>> = {
  */
 export function renderNames(text: string, family: Family | null, nameOf: (tool: CanonicalTool) => string): string {
 	let out = text
-		.replace(/\b(listSubagents|messageSubagent|closeSubagent|answer_subagent|consultAdvisor)\b/g, (name) =>
+		.replace(/\b(listSubagents|messageSubagent|closeSubagent|answer_subagent|consultAdvisor|readShell|stopShell)\b/g, (name) =>
 			nameOf(name as CanonicalTool),
 		)
 		.replace(/(?<=\b(?:Use|When|call|calling) )ask\b|(?<=`)ask(?=`)/g, () => nameOf("ask"))
+		.replace(/(?<=`)(?:bash|monitor|read)(?=`)/g, (name) => nameOf(name as CanonicalTool))
 		.replace(/(?<=\bthe )subagent(?= tool\b)/g, () => nameOf("subagent"));
 	if (family) {
 		for (const [from, to] of Object.entries(RUN_CONTROLS[family])) out = out.replaceAll(from, to);

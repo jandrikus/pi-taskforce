@@ -11,7 +11,7 @@ import { type ExtensionAPI, formatSkillsForPrompt, type Skill } from "@earendil-
 
 import { FACES } from "./faces.js";
 import { type AnyTool, type FileTool, piFileTool } from "./files.js";
-import { canonicalName, type CanonicalTool, FAMILIES, type Family, familyOf, NAMES, nameFor, renderNames } from "./names.js";
+import { canonicalName, type CanonicalTool, FAMILIES, type Family, familyOf, hasShellTool, NAMES, nameFor, renderNames, SHELL_TOOLS } from "./names.js";
 
 /** What a tool module needs from pi, so its tools can be registered under other names too. */
 export type ToolRegistrar = Pick<ExtensionAPI, "registerTool">;
@@ -43,8 +43,8 @@ export class Naming {
 	/** Register one of this extension's tools, under every name it can have. */
 	add(tool: AnyTool): void {
 		this.register(tool.name, tool);
-		if (!this.options.enabled) return;
 		this.tools.set(tool.name as CanonicalTool, tool);
+		if (!this.options.enabled) return;
 		this.registerAliases(tool.name as CanonicalTool);
 	}
 
@@ -60,13 +60,14 @@ export class Naming {
 
 	/** Give the active tools the names this model knows. */
 	apply(model: { id: string } | null | undefined): void {
-		if (!this.options.enabled) return;
-		this.family = familyOf(model);
+		this.family = this.options.enabled ? familyOf(model) : null;
 		this.current.clear();
 		const available = new Map(this.pi.getAllTools().map((tool) => [tool.name, tool]));
 		const before = this.pi.getActiveTools();
 		const after: string[] = [];
-		for (const canonical of new Set(before.map(canonicalName))) {
+		const wantedTools = new Set(this.options.enabled ? before.map(canonicalName) : before);
+		this.withShellTools(wantedTools);
+		for (const canonical of wantedTools) {
 			const tool = canonical as CanonicalTool;
 			// Also drops an alias whose own tool is excluded from this session.
 			const info = available.get(tool);
@@ -79,6 +80,11 @@ export class Naming {
 			const wanted = nameFor(tool, this.family);
 			const family = this.family && available.has(wanted) ? this.family : null;
 			const name = family ? wanted : tool;
+			// Claude has one name for stopping a shell and stopping a subagent.
+			if (after.includes(name)) {
+				this.current.set(tool, name);
+				continue;
+			}
 			const definition = this.definition(tool, family);
 			// Pi's own file tool stays in place until a family needs its name.
 			const builtin = definition === this.tools.get(tool) && !this.registered.has(name);
@@ -92,12 +98,22 @@ export class Naming {
 	}
 
 	/**
+	 * §17. The shell tools follow `bash`: with it they are the ones this model has,
+	 * without it there are none, because each of them can run or end a command.
+	 */
+	private withShellTools(active: Set<string>): void {
+		for (const tool of SHELL_TOOLS) active.delete(tool);
+		if (!this.tools.has("bash") || !active.has("bash")) return;
+		for (const tool of SHELL_TOOLS) if (hasShellTool(tool, this.family)) active.add(tool);
+	}
+
+	/**
 	 * Pi writes the skills section only next to a tool called `read` or `bash`,
 	 * and names that tool in it. With `Read` it is ours to keep.
 	 */
 	withSkills(systemPrompt: string, skills: readonly Skill[] | undefined): string {
-		const read = this.name("read");
-		if (read === "read") return systemPrompt;
+		const read = this.current.has("read") ? this.name("read") : this.name("bash");
+		if (read === "read" || read === "bash") return systemPrompt;
 		const hint = `Use the ${read} tool to load a skill's file`;
 		if (systemPrompt.includes("\n<skills>\n")) {
 			return systemPrompt.replace("Use bash to load a skill's file", () => hint);

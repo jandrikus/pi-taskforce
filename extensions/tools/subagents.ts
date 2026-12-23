@@ -14,6 +14,7 @@ import { Type } from "typebox";
 import type { Orchestration } from "../agents/orchestration.js";
 import type { ToolRegistrar } from "../naming/naming.js";
 import type { Taskforce } from "../runtime.js";
+import { stopShell } from "./shells.js";
 import * as prompts from "../prompts/index.js";
 
 function text(body: string, details: Record<string, unknown> = {}) {
@@ -104,6 +105,8 @@ export function registerSubagentTools(
 			reason: Type.Optional(Type.String({ description: "Why it is being closed" })),
 		}),
 		async execute(_id, params) {
+			// §17. Claude has one tool to stop a shell and a subagent.
+			if (tf.shells?.find(params.subagent)) return stopShell(tf.shells, params.subagent);
 			const child = orchestration.findChild(params.subagent);
 			if (typeof child === "string") return refused(child);
 			// §9. Closing is never refused for a child that cannot run again.

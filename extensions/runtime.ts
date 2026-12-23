@@ -16,6 +16,7 @@ import { type AgentRecord, ChildRecords } from "./agents/records.js";
 import { ownToolLimits, Supervisor, type SupervisorHooks, type ToolLimits } from "./agents/supervisor.js";
 import { type Settings, loadSettings } from "./config/settings.js";
 import { projectConfigTrusted } from "./config/trust.js";
+import type { Shells } from "./shells/shells.js";
 import type { CanonicalTool } from "./naming/names.js";
 
 export const CONFIG_DIR = ".pi";
@@ -64,6 +65,8 @@ export class Taskforce {
 	readonly toolLimits: ToolLimits;
 	/** §15. What the current model calls a tool; its own name until the session knows the model. */
 	toolName: (tool: CanonicalTool) => string = (tool) => tool;
+	/** §17. This agent's shell commands; `null` while the feature is off. */
+	shells: Shells | null = null;
 
 	constructor(
 		readonly cwd: string,
@@ -118,6 +121,7 @@ export class Taskforce {
 			todos: this.settings.todos.enabled,
 			subagents: this.settings.subagents.enabled,
 			ask: this.settings.ask.enabled,
+			shells: this.settings.shells.enabled,
 		};
 	}
 

@@ -41,7 +41,7 @@ function setup(options: { maxDepth?: number; spawnable?: string[]; registerRoste
 	tf.bindSession("root-1", null);
 	const supervisor = new Supervisor({
 		cwd: tf.cwd, self: tf.self,
-		features: { todos: true, subagents: true, ask: true },
+		features: { todos: true, subagents: true, ask: true, shells: true },
 		maxDepth: options.maxDepth ?? 3, maxRunning: 8, silenceTimeoutMs: 600_000, forkPath: true,
 		sessionFile: null, extensionEntry: "/extension.ts",
 		parentAppendSystemPrompt: null, spawnable: options.spawnable ?? null, inheritedPrompt: null,

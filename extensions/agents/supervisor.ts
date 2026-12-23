@@ -30,7 +30,7 @@ export interface LaunchChoice {
 }
 
 import { CONSULT_ENV } from "../tools/consult.js";
-import { canonicalName, type CanonicalTool, withEveryName } from "../naming/names.js";
+import { canonicalName, type CanonicalTool, SHELL_TOOLS, withEveryName } from "../naming/names.js";
 
 export interface SpawnControls {
 	advisor?: string;
@@ -559,7 +559,10 @@ export class Supervisor {
 			"ask",
 			"answer_subagent",
 		];
-		return [...new Set([...definition.tools.map(canonicalName), ...ours, ...(this.context.sharedTools ?? [])])];
+		const own = definition.tools.map(canonicalName);
+		// §17. Running a command includes watching and stopping it.
+		if (own.includes("bash")) ours.push(...SHELL_TOOLS);
+		return [...new Set([...own, ...ours, ...(this.context.sharedTools ?? [])])];
 	}
 
 	private instructionsFile(definition: AgentDefinition): string | null {

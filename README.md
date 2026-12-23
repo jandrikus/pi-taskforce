@@ -395,6 +395,27 @@ This identity comes from the parent's child record, not from the child's own cla
 
 Omitted and unattended answers instruct the agent to continue with its own judgment and state its assumptions.
 
+## Background commands
+
+`bash` can run a command in the background, and a command that takes longer than its timeout moves there instead of being killed.
+The model gets a message when the command ends, which starts a run when the model is idle, so it never has to poll.
+
+| Tool | Use |
+|---|---|
+| `bash` | Pi's own `bash` with `run_in_background`, and a timeout after which the command moves to the background: 120 seconds by default, 600 at most |
+| `monitor` | Each line a command writes to stdout becomes a message to the model. It ends with the command, or after 5 minutes by default and 1 hour at most |
+| `stopShell` | Stops a background command or a monitor, and everything it started |
+| `readShell` | Reads the output since the last read. Only GPT (`write_stdin`) and DeepSeek (`job_output`) have it; other models read the output file |
+
+- Claude stops a background command with `TaskStop`, the tool that also closes a subagent. GPT stops one with an interrupt through `write_stdin`.
+- `monitor`, `readShell` and `stopShell` are there only when `bash` is, so an agent without `bash` cannot run a command through them. An agent definition that lists `bash` gets all of them.
+- A command started with `run_in_background` has no time limit unless the model gives one. In a subagent and in `pi -p`, it ends after 30 minutes at the latest.
+- A subagent and `pi -p` stay up until their background commands have ended.
+- Escape stops the command the model is waiting for, not the ones in the background. `/shells stop` ends those.
+- Background commands end with the session. A resumed session tells the model which ones are gone.
+- The output is in a file under the system's temporary directory, which is not removed afterwards. A background command is stopped when its output passes 1 GB.
+- A monitor's lines within 200ms are one message. One that keeps printing too fast for 30 seconds is stopped.
+
 ## Commands and keys
 
 | Command or key | Action |
@@ -402,6 +423,8 @@ Omitted and unattended answers instruct the agent to continue with its own judgm
 | `/todos` | Print this session's TODO lists to the terminal only |
 | `/new-keep` | Start a new session with a copy of this session's open TODO lists |
 | `/subagents stop` | Stop every subagent |
+| `/shells` | List the background commands |
+| `/shells stop <id>`, `/shells stop all` | Stop background commands, and tell the model |
 | `Ctrl+Shift+T` | Hide or show the TODO widget |
 | `Alt+S` | Stop every subagent |
 
@@ -420,7 +443,8 @@ The following list contains all supported settings.
   "subagents": { "enabled": true, "maxDepth": 3, "maxRunning": 8, "silenceTimeoutMs": 600000, "agentDirs": [], "sharedExtensions": [], "sharedTools": [] },
   "ask": { "enabled": true, "notify": true },
   "worktrees": { "dir": "{repo}/.pi/worktrees", "baseRef": "head", "branchPrefix": "taskforce/" },
-  "tools": { "naming": "native" }
+  "tools": { "naming": "native" },
+  "shells": { "enabled": true }
 }
 ```
 
@@ -455,12 +479,13 @@ The following list contains all supported settings.
 - `ask.notify` enables the bell and desktop notification when a question appears.
 - `tools.naming` is what each model reads as the tools' names and parameters.
   `native` gives Claude the ones of Claude Code, GPT those of Codex and DeepSeek those of DeepSeek Harness, chosen from the model's id; other models get the names in this README.
-  It covers this extension's tools, and Pi's `read`, `edit` and `write` for Claude and DeepSeek.
+  It covers this extension's tools, including `bash`, and Pi's `read`, `edit` and `write` for Claude and DeepSeek.
   It also sets `PI_CLAUDE_CODE_NATIVE_TOOL_NAMES=1`, unless the variable is already set.
   The fork `jandrikus/pi-claude-code` reads it and sends the names without the `mcp__pi__` prefix.
   Agent definitions, `--tools` and the settings accept the names in this README whatever the model is; `extensions/naming/names.ts` has the table.
   A root started with a `--tools` list that names only `read` keeps `read`, because the list does not admit `Read`.
   `pi` gives every model the names in this README.
+- `shells.enabled` turns background commands on. Off, Pi's own `bash` stays.
 - A disabled feature registers no tools and adds no prompt text from the next session onward.
 
 The extension ignores keys from earlier versions, such as `storage`, `tasks`, and `ask.replyReminders`.

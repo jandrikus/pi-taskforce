@@ -8,6 +8,7 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type, type TSchema } from "typebox";
 
+import { BACKGROUND_DESCRIPTION, BASH_DESCRIPTION, TIMEOUT_DESCRIPTION } from "../tools/shells.js";
 import { type AnyTool, numberLines, replaceAllEdits } from "./files.js";
 import type { CanonicalTool, Family } from "./names.js";
 
@@ -219,6 +220,117 @@ function askFace(options: { id: boolean; multi: string | null }): Face {
 	};
 }
 
+// ------------------------------------------------------------------ shells
+
+const milliseconds = (value: unknown) => (typeof value === "number" ? value / 1000 : undefined);
+const optional = (schema: TSchema) => Type.Optional(schema);
+const commandSummary = optional(text("What the command does, in 5-10 plain words"));
+const runInBackground = optional(Type.Boolean({ description: BACKGROUND_DESCRIPTION }));
+const workdir = optional(text("Working directory for this command. Defaults to the session's folder"));
+
+const SESSION_RULE = "You can inspect PI_* environment variables for current model and session details.";
+const BACKGROUND_RULE =
+	"Run a long command with run_in_background and go on with other work, or end your turn. You get a message when it ends: never poll or sleep for it.";
+
+const bash: Record<Family, Face> = {
+	claude: {
+		parameters: Type.Object({
+			command: text("The command to execute"),
+			timeout: optional(Type.Number({ description: `Milliseconds ${TIMEOUT_DESCRIPTION}` })),
+			description: commandSummary,
+			run_in_background: runInBackground,
+		}, strict),
+		guidelines: ["Use Bash for file operations like ls, rg, find", SESSION_RULE, BACKGROUND_RULE],
+		toArgs: (params) => given({ ...params, timeout: milliseconds(params?.timeout) }),
+	},
+	gpt: {
+		parameters: Type.Object({
+			cmd: text("Shell command to execute."),
+			workdir,
+			yield_time_ms: optional(Type.Number({ description: "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms." })),
+		}, strict),
+		description:
+			"Runs a command, returning output or a session ID when it is still running. Output is stdout and stderr together, cut to its " +
+			"last 2000 lines or 50KB; a longer one is saved to a file. A running session goes on in the background, and you get a message " +
+			"when it ends: go on with other work or end your turn, and poll it only when you need its output now.",
+		guidelines: [
+			"Use exec_command for file operations like ls, rg, find",
+			SESSION_RULE,
+			"A message tells you when a running exec_command session ends. Do not poll in a loop or start the command again.",
+		],
+		toArgs: (params) => given({
+			command: params?.cmd,
+			workdir: params?.workdir,
+			timeout: Math.min(30, Math.max(0.25, milliseconds(params?.yield_time_ms) ?? 10)),
+			polls: true,
+		}),
+		toRenderArgs: (params) => ({ command: params?.cmd }),
+	},
+	deepseek: {
+		parameters: Type.Object({
+			description: commandSummary,
+			command: text("The bash command to execute."),
+			timeoutMs: optional(Type.Number({ description: `Milliseconds ${TIMEOUT_DESCRIPTION}` })),
+			workdir,
+			run_in_background: runInBackground,
+		}, strict),
+		toArgs(params) {
+			const { timeoutMs, ...rest } = params ?? {};
+			return given({ ...rest, timeout: milliseconds(timeoutMs), polls: true });
+		},
+	},
+};
+
+const monitor: Face = {
+	parameters: Type.Object({
+		description: text("What you are watching, in a few words. It is shown in every message"),
+		command: text("Shell command or script. Each stdout line is an event; exit ends the watch"),
+		timeout_ms: optional(Type.Number({ description: "The watch ends after this many milliseconds. Default 300000, at most 3600000" })),
+	}, strict),
+	toArgs: (params) => given({ description: params?.description, command: params?.command, timeout: milliseconds(params?.timeout_ms) }),
+};
+
+const readShell: Partial<Record<Family, Face>> = {
+	gpt: {
+		parameters: Type.Object({
+			session_id: Type.Number({ description: "Identifier of the running exec_command or monitor session." }),
+			chars: optional(text("Empty, which reads the output, or \\u0003, which stops the command. Its stdin is closed, so nothing else can be written.")),
+			yield_time_ms: optional(Type.Number({ description: "How long to wait for the command to end. Effective range is 5000-300000 ms, by default 5000." })),
+		}, strict),
+		description: "Returns the recent output of a running exec_command session, or stops it.",
+		toArgs: (params) => given({
+			shell: params?.session_id === undefined ? undefined : String(params.session_id),
+			interrupt: typeof params?.chars === "string" && params.chars.includes("\u0003") ? true : undefined,
+			wait: Math.min(300, Math.max(5, milliseconds(params?.yield_time_ms) ?? 5)),
+		}),
+		async execute(tool, id, params, ...rest) {
+			if (params.chars && !params.chars.includes("\u0003")) {
+				const refusal = "Nothing was written: the command's stdin is closed. Stop it with chars \\u0003 and run it again with its input in the command, for example through a pipe or a flag.";
+				return { content: [{ type: "text" as const, text: refusal }], details: undefined, isError: true } as Awaited<ReturnType<AnyTool["execute"]>>;
+			}
+			return tool.execute(id, this.toArgs!(params), ...rest);
+		},
+	},
+	deepseek: {
+		parameters: Type.Object({
+			job_id: text("Job id returned by the tool that started the background work."),
+			wait: optional(Type.Boolean({ description: "Block until the job finishes or the timeout expires; a timed-out wait leaves the job running. Defaults to false." })),
+			timeout_ms: optional(Type.Number({ description: "Max wait in milliseconds with wait: true. Default 120000, at most 600000." })),
+		}, strict),
+		toArgs: (params) => given({
+			shell: params?.job_id,
+			wait: params?.wait ? milliseconds(params.timeout_ms) ?? 120 : undefined,
+		}),
+	},
+};
+
+function stopFace(field: string): Face {
+	return {
+		parameters: Type.Object({ [field]: text("The ID of the background command or monitor") }, strict),
+		toArgs: (params) => given({ shell: params?.[field] }),
+	};
+}
+
 // ------------------------------------------------------------------- table
 
 const same: Face = {};
@@ -234,12 +346,25 @@ export const FACES: { [T in CanonicalTool]: Partial<Record<Family, Face>> } = {
 		deepseek: addressed("agent", { message }),
 	},
 	listSubagents: { claude: same, gpt: same, deepseek: same },
-	closeSubagent: { claude: addressed("task_id"), gpt: addressed("target"), deepseek: addressed("agent") },
+	closeSubagent: {
+		claude: {
+			...addressed("task_id"),
+			parameters: Type.Object({ task_id: text("The ID of the background command or monitor, or the subagent's uuid") }, strict),
+			description:
+				"Stop a background command, a monitor or one of your subagents, with everything it started.\n\n" +
+				"A stopped subagent becomes idle and can still be woken later by messaging it.",
+			snippet: "Stop a background command, a monitor or a subagent",
+		},
+	 gpt: addressed("target"), deepseek: addressed("agent") },
 	ask: {
 		claude: askFace({ id: false, multi: "multiSelect" }),
 		gpt: askFace({ id: true, multi: null }),
 		deepseek: askFace({ id: true, multi: "multi_select" }),
 	},
 	answer_subagent: { claude: same, gpt: same, deepseek: same },
+	bash,
+	monitor: { claude: monitor, gpt: same, deepseek: same },
+	readShell,
+	stopShell: { claude: stopFace("task_id"), deepseek: stopFace("job_id") },
 	consultAdvisor: { claude: same, gpt: same, deepseek: same },
 };

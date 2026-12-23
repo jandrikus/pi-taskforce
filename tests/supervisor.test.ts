@@ -20,7 +20,7 @@ function context(overrides: Partial<SupervisorContext> = {}): SupervisorContext 
 	return {
 		cwd: "/tmp",
 		self,
-		features: { todos: true, subagents: true, ask: true },
+		features: { todos: true, subagents: true, ask: true, shells: true },
 		maxDepth: 3,
 		maxRunning: 8,
 		silenceTimeoutMs: 600_000,
