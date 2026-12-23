@@ -106,10 +106,13 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
+	/** Children's questions handed to pi that the model has not read yet. */
+	let questionsQueued = 0;
 	const broker = new AskBroker(pi, tf, {
 		// §13. A child's question arrives like a report: after the current run,
 		// starting a turn when the parent is idle.
 		wake: (message) => {
+			questionsQueued++;
 			pi.sendMessage(
 				{ customType: QUESTION_MESSAGE, content: message, display: true },
 				{ deliverAs: "followUp", triggerTurn: true },
@@ -454,6 +457,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("message_end", async (event) => {
 		const message = event.message;
 		if (message.role === "custom" && message.customType === SHELL_MESSAGE) notices.delivered(message.details);
+		if (message.role === "custom" && message.customType === QUESTION_MESSAGE) questionsQueued--;
 		if (message.role !== "custom" || message.customType !== REPORT_MESSAGE) return;
 		const agentId = (message.details as { agentId?: unknown } | undefined)?.agentId;
 		if (typeof agentId === "string") orchestration.reportDelivered(agentId);
@@ -498,11 +502,17 @@ export default function (pi: ExtensionAPI) {
 		costs?.refresh();
 	});
 
-	// §17. `pi -p` exits when the agent settles, so it waits here for a notice.
+	// §8, §17. `pi -p` exits when the agent settles, so it waits here for what its
+	// subagents and shells still have to say.
 	pi.on("agent_before_settle", async (_event, ctx) => {
 		// First, because a run that starts while pi exits has a context that throws.
-		if (!tf.shells?.unsettled || (ctx.mode !== "print" && ctx.mode !== "json")) return;
-		await notices.wait(() => !tf.shells!.unsettled || ctx.hasPendingMessages());
+		const busy = (): boolean => orchestration.awaitsReport || (tf.shells?.unsettled ?? false);
+		if (!busy() || (ctx.mode !== "print" && ctx.mode !== "json")) return;
+		const queued = (): boolean => questionsQueued > 0 || orchestration.reportQueued || ctx.hasPendingMessages();
+		// §13. The model has read these and left them open. Nobody else answers, and
+		// the child would wait for ever.
+		if (!queued()) broker.releaseAsUnattended();
+		await notices.wait(() => !busy() || queued());
 	});
 
 	pi.on("agent_settled", async (event, ctx) => {
@@ -513,7 +523,10 @@ export default function (pi: ExtensionAPI) {
 		broker.flushWake(ctx);
 		// §10. A run that settles normally has drained its follow-ups. After an abort
 		// they stay queued for the next run, so the marks stay too.
-		if (!event.aborted) orchestration.forgetQueuedReports();
+		if (!event.aborted) {
+			orchestration.forgetQueuedReports();
+			questionsQueued = 0;
+		}
 		notices.settled(event.aborted, ctx);
 		onChange();
 		costs?.refresh();
@@ -528,7 +541,7 @@ export default function (pi: ExtensionAPI) {
 
 		// §8. A child with running children stays up, and their reports wake it.
 		// Otherwise it has finished, and its last message is its report.
-		if ((tf.supervisor?.liveRuns.length ?? 0) > 0) return;
+		if ((tf.supervisor?.liveRuns.length ?? 0) > 0 || orchestration.awaitsReport) return;
 		// §17. The same goes for its shells and what they still have to say.
 		if (tf.shells?.unsettled || notices.pending) return;
 		ctx.shutdown();

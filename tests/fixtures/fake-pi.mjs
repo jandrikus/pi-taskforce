@@ -50,6 +50,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 		emit({ type: "agent_end", messages: [], willRetry: false });
 		emit({ type: "agent_settled" });
 		setTimeout(() => process.exit(0), 20);
+	} else if (script === "ask" && command.type === "prompt") {
+		emit({ type: "agent_start" });
+		const envelope = { from: { agentId: "x", agentType: "x", depth: 2 }, asksUserDirectly: false, ask: { questions: [{ id: "color", prompt: "Which color?" }] } };
+		emit({ type: "extension_ui_request", id: "q1", method: "input", title: `\u0000pi-taskforce/ask\u0000${JSON.stringify(envelope)}` });
+	} else if (script === "ask" && command.type === "extension_ui_response") {
+		assistant([{ type: "text", text: `answer: ${command.value ?? "cancelled"}` }]);
+		emit({ type: "agent_end", messages: [], willRetry: false });
+		emit({ type: "agent_settled" });
+		setTimeout(() => process.exit(0), 20);
 	} else if (command.type === "prompt" && script === "inspect") {
 		emit({ type: "agent_start" });
 		assistant([{ type: "text", text: JSON.stringify({ task: command.message, args: process.argv.slice(2), tools: process.env.PI_TASKFORCE_TOOLS ?? null, forkPath: process.env.PI_TASKFORCE_FORK_PATH ?? null }) }]);

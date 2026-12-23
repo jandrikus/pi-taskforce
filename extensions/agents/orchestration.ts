@@ -43,6 +43,8 @@ export class Orchestration {
 	 * idle with its report still queued.
 	 */
 	private readonly queuedReports = new Set<AgentId>();
+	/** §10. Runs that go on, or whose report has not been handed to pi yet. */
+	private readonly unreported = new Set<ChildRun>();
 	private readonly consulting = new Set<AgentId>();
 	private readonly messaging = new Set<AgentId>();
 
@@ -137,6 +139,7 @@ export class Orchestration {
 	// -------------------------------------------------------------- reports
 
 	private deliverLater(child: AgentRecord, definition: AgentDefinition, run: ChildRun): void {
+		this.unreported.add(run);
 		void run
 			.waitForEnd()
 			.then(async (outcome) => {
@@ -144,7 +147,8 @@ export class Orchestration {
 				const note = tree ? worktreeNote(tree, await settleWorktree(tree)) : null;
 				this.deliverReport(child, definition, outcome, describeLaunch(run.model, run.thinking), note);
 			})
-			.catch(() => {});
+			.catch(() => {})
+			.finally(() => this.unreported.delete(run));
 	}
 
 	/**
@@ -235,6 +239,16 @@ export class Orchestration {
 	/** §10. Whether this child's report is waiting for the current run to end. */
 	hasQueuedReport(uuid: AgentId): boolean {
 		return this.queuedReports.has(uuid);
+	}
+
+	/** §10. Whether a report is still to come. */
+	get awaitsReport(): boolean {
+		return this.unreported.size > 0;
+	}
+
+	/** §10. Whether a report waits for the current run to end. */
+	get reportQueued(): boolean {
+		return this.queuedReports.size > 0;
 	}
 
 	/** §10. The report has reached this agent's messages. */
