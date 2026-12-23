@@ -483,6 +483,9 @@ The following list contains all supported settings.
   It also sets `PI_CLAUDE_CODE_NATIVE_TOOL_NAMES=1`, unless the variable is already set.
   The fork `jandrikus/pi-claude-code` reads it and sends the names without the `mcp__pi__` prefix.
   Agent definitions, `--tools` and the settings accept the names in this README whatever the model is; `extensions/naming/names.ts` has the table.
+  GPT gets the file tools of Codex: `apply_patch` for `edit` and `write` when an agent has both, and `view_image` for `read` when it has `bash`, because Codex reads text through the shell.
+  A provider without freeform tools, such as OpenRouter, keeps Pi's file tools for GPT.
+  A patch is checked as a whole before a file is written, so one that does not fit changes nothing.
   A root started with a `--tools` list that names only `read` keeps `read`, because the list does not admit `Read`.
   `pi` gives every model the names in this README.
 - `shells.enabled` turns background commands on. Off, Pi's own `bash` stays.

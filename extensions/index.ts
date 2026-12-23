@@ -29,7 +29,7 @@ import { CHILD_ENTRY } from "./agents/records.js";
 import { settleWorktree, sweepWorktrees } from "./agents/worktree.js";
 import { ENV_IDENTITY, ENV_NO_PI_DOCS } from "./agents/supervisor.js";
 import { addFileOps } from "./naming/files.js";
-import { canonicalName, type CanonicalTool, withEveryName } from "./naming/names.js";
+import { canonicalName, canonicalNames, type CanonicalTool, withEveryName } from "./naming/names.js";
 import { Naming } from "./naming/naming.js";
 import * as prompts from "./prompts/index.js";
 import { type InheritedPrompt, Taskforce } from "./runtime.js";
@@ -229,7 +229,7 @@ export default function (pi: ExtensionAPI) {
 		broker.beginSession();
 		broker.useContext(ctx);
 		if (!tf.isRoot) {
-			const active = new Set(pi.getActiveTools().map(canonicalName));
+			const active = new Set(pi.getActiveTools().flatMap(canonicalNames));
 			const missing = tf.settings.subagents.sharedTools.filter((name) => !active.has(canonicalName(name)));
 			if (missing.length > 0) {
 				process.stderr.write(`pi-taskforce: required child tools unavailable: ${missing.join(", ")}\n`);
@@ -365,7 +365,7 @@ export default function (pi: ExtensionAPI) {
 		const allowed = new Set(forkAllowlist.map(canonicalName));
 		const names = new Set(withEveryName([...allowed]));
 		pi.on("tool_call", async (event) => {
-			if (names.has(event.toolName) || allowed.has(canonicalName(event.toolName))) return undefined;
+			if (names.has(event.toolName) || canonicalNames(event.toolName).every((name) => allowed.has(name))) return undefined;
 			return {
 				block: true,
 				reason:
