@@ -500,7 +500,8 @@ export default function (pi: ExtensionAPI) {
 
 	// §17. `pi -p` exits when the agent settles, so it waits here for a notice.
 	pi.on("agent_before_settle", async (_event, ctx) => {
-		if (!tf.shells || (ctx.mode !== "print" && ctx.mode !== "json")) return;
+		// First, because a run that starts while pi exits has a context that throws.
+		if (!tf.shells?.unsettled || (ctx.mode !== "print" && ctx.mode !== "json")) return;
 		await notices.wait(() => !tf.shells!.unsettled || ctx.hasPendingMessages());
 	});
 

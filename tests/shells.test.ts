@@ -28,7 +28,8 @@ const idOf = (text: string) => /ID (\d+)/.exec(text)![1]!;
 const alive = (pid: number) => {
 	try {
 		process.kill(pid, 0);
-		return true;
+		// In a container without an init a killed orphan stays as a zombie.
+		return !(process.platform === "linux" && /^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, "utf8")));
 	} catch {
 		return false;
 	}
@@ -177,7 +178,10 @@ describe("§17 the end of a shell", () => {
 		expect(unsettled).toEqual([true, true, true]);
 		await until(() => !shells.unsettled);
 		expect(told).toHaveLength(1);
+		// Nothing is left to wait for in a session that is over.
+		shells.toBackground(shells.start({ operations: createLocalBashOperations(), command: "sleep 30", cwd: root, env: undefined, title: "t" }), null);
 		await shells.close();
+		expect(shells.unsettled).toBe(false);
 	});
 });
 

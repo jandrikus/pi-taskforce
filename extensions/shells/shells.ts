@@ -79,7 +79,7 @@ export class Shells {
 
 	/** A background shell still runs, or its end has yet to be told. */
 	get unsettled(): boolean {
-		return [...this.shells.values()].some((shell) => shell.background && !shell.told);
+		return !this.closed && [...this.shells.values()].some((shell) => shell.background && !shell.told);
 	}
 
 	/** A background shell, running or ended. */
