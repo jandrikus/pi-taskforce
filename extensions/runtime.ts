@@ -182,7 +182,6 @@ export class Taskforce {
 				inheritedPrompt: options.ownPrompt,
 				parentModel: options.parentModel,
 				models: options.models,
-				nativeToolNames: this.settings.tools.naming === "native",
 				toolName: (tool, allowed) => this.toolName(tool, allowed),
 			},
 			options.hooks,

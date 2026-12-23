@@ -81,7 +81,7 @@ describe("§15 what the provider is sent", () => {
 		const { run, seen, session } = await start(CLAUDE, { naming: "pi" });
 		await run();
 		expect([...seen[0]!.tools].sort()).toEqual(named(null, ["read", "bash", "edit", "write", ...SHARED]));
-		expect(session.getAllTools().map((tool: any) => tool.name)).not.toContain("Read");
+		expect(session.getActiveToolNames()).not.toContain("Read");
 	});
 
 	it("follows a model switch, and a resumed session, without doubles", async () => {
@@ -153,6 +153,19 @@ describe("§15 the file tools of GPT", () => {
 		await again.run();
 		expect(again.seen[0]!.tools).not.toContain("apply_patch");
 		expect(again.seen[0]!.tools).not.toContain("write");
+	});
+
+	it("gives a resumed session pi's names once native names are off", async () => {
+		const plain = await start(OTHER, { naming: "pi" });
+		await plain.run();
+		for (const model of [CLAUDE, GPT, DEEPSEEK]) {
+			const first = await start(model, { naming: "native" });
+			await first.run();
+			const again = await start(model, { naming: "pi", sm: first.sessionManager });
+			await again.run();
+			expect([...again.seen[0]!.tools].sort()).toEqual([...plain.seen[0]!.tools].sort());
+			expect(again.seen[0]!.system).not.toMatch(/apply_patch|exec_command|AskUserQuestion/);
+		}
 	});
 
 	it("gives a fork that may not use Codex's version pi's own tool", async () => {

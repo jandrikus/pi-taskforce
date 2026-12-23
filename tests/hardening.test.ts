@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ChildRun, type PendingAsk } from "../extensions/agents/child.js";
+import { withEveryName } from "../extensions/naming/names.js";
 import { buildChildEnv, ENV, readChildIdentity, withoutTaskforceEnv } from "../extensions/agents/env.js";
 import { ChildRecords } from "../extensions/agents/records.js";
 import { attachJsonlReader } from "../extensions/agents/rpc.js";
@@ -399,7 +400,7 @@ describe("§8 what a child is started with", () => {
 
 	it("narrows a non-forked child of a restricted fork to what the fork may use", async () => {
 		const seen = await launch({ fork: false, argv: [...pi], tools: "read, bash", env: { [ENV.tools]: "[\"read\",\"subagent\"]" } });
-		expect(flag(seen.args, "--tools")!.split(",")).toEqual(["read", "subagent"]);
+		expect(flag(seen.args, "--tools")!.split(",")).toEqual(withEveryName(["read", "subagent"]));
 		expect(seen.tools).toBeNull();
 		expect(seen.forkPath).toBeNull();
 	});

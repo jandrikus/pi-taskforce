@@ -4,7 +4,8 @@
  * Every name is registered at load but inactive, because pi restores a resumed
  * session's tools by name before the model is known. `apply` then turns the
  * active set into the current model's names. It only ever renames an active
- * tool, so no name gives access to a tool the session does not have.
+ * tool, so no name gives access to a tool the session does not have. That holds
+ * with native names off too: the session may be from before they were.
  */
 
 import { type ExtensionAPI, formatSkillsForPrompt, type Skill } from "@earendil-works/pi-coding-agent";
@@ -38,7 +39,6 @@ export class Naming {
 		/** `allowed` is what a forked child may call: its active tools are its parent's. */
 		private readonly options: { enabled: boolean; cwd: string; allowed?: ReadonlySet<string> | null },
 	) {
-		if (!options.enabled) return;
 		const file = { cwd: options.cwd, autoResizeImages: () => pi.getSettings().images?.autoResize };
 		for (const tool of FILE_TOOLS) {
 			this.tools.set(tool, piFileTool(tool, file));
@@ -52,7 +52,6 @@ export class Naming {
 	add(tool: AnyTool): void {
 		this.register(tool.name, tool);
 		this.tools.set(tool.name as CanonicalTool, tool);
-		if (!this.options.enabled) return;
 		this.registerAliases(tool.name as CanonicalTool);
 	}
 
@@ -74,7 +73,7 @@ export class Naming {
 		const available = new Map(this.pi.getAllTools().map((tool) => [tool.name, tool]));
 		const before = this.pi.getActiveTools();
 		const after: string[] = [];
-		const wantedTools = new Set(this.options.enabled ? before.flatMap(canonicalNames) : before);
+		const wantedTools = new Set(before.flatMap(canonicalNames));
 		// A resumed session can bring back an alias of a `bash` that is now excluded.
 		if (!available.has("bash")) wantedTools.delete("bash");
 		this.withShellTools(wantedTools);
