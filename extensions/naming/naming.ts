@@ -66,6 +66,8 @@ export class Naming {
 		const before = this.pi.getActiveTools();
 		const after: string[] = [];
 		const wantedTools = new Set(this.options.enabled ? before.map(canonicalName) : before);
+		// A resumed session can bring back an alias of a `bash` that is now excluded.
+		if (!available.has("bash")) wantedTools.delete("bash");
 		this.withShellTools(wantedTools);
 		for (const canonical of wantedTools) {
 			const tool = canonical as CanonicalTool;

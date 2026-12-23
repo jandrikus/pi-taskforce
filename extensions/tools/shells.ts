@@ -103,7 +103,7 @@ export function registerShellTools(pi: ToolRegistrar, options: ShellToolOptions)
 		const operations: BashOperations = {
 			async exec(command, _cwd, { onData, env }) {
 				if (signal?.aborted) throw new Error("aborted");
-				if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error(`Working directory does not exist: ${cwd}`);
+				if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error(`Working directory does not exist: ${cwd}\nCannot execute bash commands.`);
 				const started = shells.start({ operations: local, command, cwd, env, onData, title: request.title, kind: request.kind });
 				shell = started;
 				const abort = () => void shells.stop(started, "the call was cancelled");

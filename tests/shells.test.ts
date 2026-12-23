@@ -1,13 +1,14 @@
 /** §17. Background shells: real commands under a real AgentSession, with a scripted model. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { createLocalBashOperations, SessionManager } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 
 import { ENV } from "../extensions/agents/env.js";
 import { withEveryName } from "../extensions/naming/names.js";
 import { LineEvents } from "../extensions/shells/lines.js";
 import { Notices } from "../extensions/shells/notices.js";
+import { Shells } from "../extensions/shells/shells.js";
 import { type Call, CLAUDE, DEEPSEEK, GPT, OTHER, root, start as startSession } from "./setup/session.js";
 
 /** With a user: a session without one waits for its shells before it settles. */
@@ -156,8 +157,27 @@ describe("§17 without a user", () => {
 		const all = await run({ name: "Bash", arguments: { command: "sleep 0.5; echo built", run_in_background: true } });
 		expect(all.at(-1)!.text).toContain("This session stays open until then");
 		// `run` returned, which is where `pi -p` exits.
+		expect(session.messages.find((m: any) => m.customType === "pi-taskforce-shell")).toMatchObject({ details: { status: "completed", exit: 0 } });
 		expect(notes(session)).toEqual([expect.stringContaining("built")]);
 		expect(seen).toHaveLength(3);
+	});
+});
+
+describe("§17 the end of a shell", () => {
+	it("counts as unsettled until its notice is out", async () => {
+		const told: string[] = [];
+		const unsettled: boolean[] = [];
+		const shells = new Shells({ notify: (_shell, text) => told.push(text), changed: () => unsettled.push(shells.unsettled) });
+		const shell = shells.start({ operations: createLocalBashOperations(), command: "exit 3", cwd: root, env: undefined, title: "t" });
+		shells.toBackground(shell, null);
+		await shell.ended;
+		unsettled.push(shells.unsettled);
+		expect(shells.running).toEqual([]);
+		expect(told).toEqual([]);
+		expect(unsettled).toEqual([true, true, true]);
+		await until(() => !shells.unsettled);
+		expect(told).toHaveLength(1);
+		await shells.close();
 	});
 });
 
@@ -204,6 +224,16 @@ describe("§17 who gets the shell tools", () => {
 				expect(seen[0]!.tools.filter((tool) => SHELL.test(tool))).toEqual([]);
 			}
 		}
+	});
+
+	it("a resumed session does not bring them back when bash is excluded", async () => {
+		const sm = SessionManager.inMemory(root);
+		const first = await start(CLAUDE, { sm });
+		await first.run();
+		expect(first.seen[0]!.tools).toEqual(expect.arrayContaining(["Bash", "Monitor"]));
+		const resumed = await start(CLAUDE, { sm, session: { excludeTools: ["bash"] } });
+		await resumed.run();
+		expect(resumed.seen[0]!.tools.filter((tool) => SHELL.test(tool))).toEqual([]);
 	});
 
 	it("follows the setting", async () => {

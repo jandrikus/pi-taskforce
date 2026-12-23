@@ -168,7 +168,7 @@ export default function (pi: ExtensionAPI) {
 		tf.shells = new Shells({
 			notify: (shell, text) => {
 				try {
-					notices.add(text, { shell: shell.id, title: shell.title, kind: shell.kind, status: shell.status });
+					notices.add(text, { shell: shell.id, title: shell.title, kind: shell.kind, status: shell.status, ...(shell.exitCode === null ? {} : { exit: shell.exitCode }) });
 				} catch {
 					// The session has been replaced, and nobody is left to tell.
 				}
@@ -501,7 +501,7 @@ export default function (pi: ExtensionAPI) {
 	// §17. `pi -p` exits when the agent settles, so it waits here for a notice.
 	pi.on("agent_before_settle", async (_event, ctx) => {
 		if (!tf.shells || (ctx.mode !== "print" && ctx.mode !== "json")) return;
-		await notices.wait(() => tf.shells!.running.length === 0 || ctx.hasPendingMessages());
+		await notices.wait(() => !tf.shells!.unsettled || ctx.hasPendingMessages());
 	});
 
 	pi.on("agent_settled", async (event, ctx) => {
@@ -529,7 +529,7 @@ export default function (pi: ExtensionAPI) {
 		// Otherwise it has finished, and its last message is its report.
 		if ((tf.supervisor?.liveRuns.length ?? 0) > 0) return;
 		// §17. The same goes for its shells and what they still have to say.
-		if ((tf.shells?.running.length ?? 0) > 0 || notices.pending) return;
+		if (tf.shells?.unsettled || notices.pending) return;
 		ctx.shutdown();
 	});
 

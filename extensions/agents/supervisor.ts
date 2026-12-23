@@ -559,8 +559,9 @@ export class Supervisor {
 			"ask",
 			"answer_subagent",
 		];
-		const own = definition.tools.map(canonicalName);
-		// §17. Running a command includes watching and stopping it.
+		// §17. Running a command includes watching and stopping it, and without
+		// `bash` an agent does neither.
+		const own = definition.tools.map(canonicalName).filter((tool) => !(SHELL_TOOLS as readonly string[]).includes(tool));
 		if (own.includes("bash")) ours.push(...SHELL_TOOLS);
 		return [...new Set([...own, ...ours, ...(this.context.sharedTools ?? [])])];
 	}

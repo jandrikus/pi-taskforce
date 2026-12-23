@@ -44,6 +44,8 @@ interface Entry extends Shell {
 	readTo: number;
 	/** The model has seen the end already, so no notice is due. */
 	collected: boolean;
+	/** Its notice is out, or none was due. */
+	told: boolean;
 	limit: ReturnType<typeof setTimeout> | null;
 }
 
@@ -75,6 +77,11 @@ export class Shells {
 		return [...this.shells.values()].filter((shell) => shell.background && shell.status === "running");
 	}
 
+	/** A background shell still runs, or its end has yet to be told. */
+	get unsettled(): boolean {
+		return [...this.shells.values()].some((shell) => shell.background && !shell.told);
+	}
+
 	/** A background shell, running or ended. */
 	find(id: string): Shell | null {
 		const shell = this.shells.get(id.trim());
@@ -91,7 +98,7 @@ export class Shells {
 		const entry = {
 			id, file, kind: options.kind ?? "command", title: options.title, startedAt: Date.now(),
 			background: false, status: "running", exitCode: null, reason: null,
-			abort: new AbortController(), fd: openSync(file, "a+", 0o600), bytes: 0, readTo: 0, collected: false, limit: null,
+			abort: new AbortController(), fd: openSync(file, "a+", 0o600), bytes: 0, readTo: 0, collected: false, told: false, limit: null,
 		} as unknown as Entry;
 		this.shells.set(id, entry);
 
@@ -142,6 +149,7 @@ export class Shells {
 			// Whoever waits for this end reads it first, and then no notice is due.
 			setImmediate(() => {
 				if (!entry.collected && !this.closed) this.hooks.notify(entry, endText(entry, events?.sent ?? null, this.tail(entry)));
+				entry.told = true;
 			});
 		});
 		return entry;

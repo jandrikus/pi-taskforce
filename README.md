@@ -412,7 +412,7 @@ The model gets a message when the command ends, which starts a run when the mode
 - A command started with `run_in_background` has no time limit unless the model gives one. In a subagent and in `pi -p`, it ends after 30 minutes at the latest.
 - A subagent and `pi -p` stay up until their background commands have ended.
 - Escape stops the command the model is waiting for, not the ones in the background. `/shells stop` ends those.
-- Background commands end with the session. A resumed session tells the model which ones are gone.
+- Background commands end with the session, except a process that detached itself, for example with `setsid`. A resumed session tells the model which ones are gone.
 - The output is in a file under the system's temporary directory, which is not removed afterwards. A background command is stopped when its output passes 1 GB.
 - A monitor's lines within 200ms are one message. One that keeps printing too fast for 30 seconds is stopped.
 
