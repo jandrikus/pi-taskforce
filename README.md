@@ -410,7 +410,7 @@ The model gets a message when the command ends, which starts a run when the mode
 - Claude stops a background command with `TaskStop`, the tool that also closes a subagent. GPT stops one with an interrupt through `write_stdin`.
 - `monitor`, `readShell` and `stopShell` are there only when `bash` is, so an agent without `bash` cannot run a command through them. An agent definition that lists `bash` gets all of them.
 - A command started with `run_in_background` has no time limit unless the model gives one. In a subagent and in `pi -p`, it ends after 30 minutes at the latest.
-- A subagent and `pi -p` stay up until their background commands have ended.
+- A subagent and `pi -p` stay up until their background commands and their own subagents have ended.
 - Escape stops the command the model is waiting for, not the ones in the background. `/shells stop` ends those.
 - Background commands end with the session, except a process that detached itself, for example with `setsid`. A resumed session tells the model which ones are gone.
 - The output is in a file under the system's temporary directory, which is not removed afterwards. A background command is stopped when its output passes 1 GB.
