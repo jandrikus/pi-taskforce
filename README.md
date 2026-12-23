@@ -419,7 +419,8 @@ The following list contains all supported settings.
   "todos": { "enabled": true, "widget": true, "dir": "" },
   "subagents": { "enabled": true, "maxDepth": 3, "maxRunning": 8, "silenceTimeoutMs": 600000, "agentDirs": [], "sharedExtensions": [], "sharedTools": [] },
   "ask": { "enabled": true, "notify": true },
-  "worktrees": { "dir": "{repo}/.pi/worktrees", "baseRef": "head", "branchPrefix": "taskforce/" }
+  "worktrees": { "dir": "{repo}/.pi/worktrees", "baseRef": "head", "branchPrefix": "taskforce/" },
+  "tools": { "naming": "native" }
 }
 ```
 
@@ -452,6 +453,12 @@ The following list contains all supported settings.
   Values range from 1 to 64.
 - `subagents.silenceTimeoutMs` limits how long a child can remain silent during a run before the extension stops it as unresponsive.
 - `ask.notify` enables the bell and desktop notification when a question appears.
+- `tools.naming` is what each model reads as the tools' names and parameters.
+  `native` gives Claude the ones of Claude Code, GPT those of Codex and DeepSeek those of DeepSeek Harness, chosen from the model's id; other models get the names in this README.
+  It covers this extension's tools, and Pi's `read`, `edit` and `write` for Claude and DeepSeek.
+  Agent definitions, `--tools` and the settings accept the names in this README whatever the model is; `extensions/naming/names.ts` has the table.
+  A root started with a `--tools` list that names only `read` keeps `read`, because the list does not admit `Read`.
+  `pi` gives every model the names in this README.
 - A disabled feature registers no tools and adds no prompt text from the next session onward.
 
 The extension ignores keys from earlier versions, such as `storage`, `tasks`, and `ask.replyReminders`.
@@ -469,6 +476,7 @@ todos/     the directory rule, the parser and the watcher
 agents/    definitions, the child processes, and what a parent does with them
 ask/       the question, where it goes, and the two surfaces that show it
 tools/     what the model can call
+naming/    what each model calls it
 prompts/   what the model reads
 ui/        what the user sees
 ```

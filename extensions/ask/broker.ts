@@ -351,7 +351,7 @@ export class AskBroker {
 		};
 		this.waiting.set(reference, entry);
 		this.hooks.onChange();
-		this.hooks.wake(describeQuestion(entry));
+		this.hooks.wake(describeQuestion(entry, this.tf.toolName));
 	}
 
 	/**
@@ -425,7 +425,7 @@ export class AskBroker {
 			return (
 				"These questions are still unanswered: " +
 				missing.map((question) => `\`${question.id}\` (${question.prompt})`).join("; ") +
-				". Answer them, or call `ask` yourself if what is missing is the user's to give."
+				`. Answer them, or call \`${this.tf.toolName("ask")}\` yourself if what is missing is the user's to give.`
 			);
 		}
 
@@ -2502,7 +2502,10 @@ function labelFor(question: Question, value: string): string {
 }
 
 /** §13. The question as the parent reads it, with the exact call that answers it. */
-export function describeQuestion(entry: WaitingQuestion): string {
+export function describeQuestion(
+	entry: WaitingQuestion,
+	toolName: Taskforce["toolName"] = (tool) => tool,
+): string {
 	const { envelope, reference } = entry;
 	const lines: string[] = [
 		`Your subagent ${envelope.from.agentType} (\`${envelope.from.agentId}\`) is asking you something and is blocked until you answer.`,
@@ -2519,7 +2522,7 @@ export function describeQuestion(entry: WaitingQuestion): string {
 	}
 	lines.push(
 		"",
-		"You have three ways forward: answer with `answer_subagent`; call `ask` yourself, if what is missing",
+		`You have three ways forward: answer with \`${toolName("answer_subagent")}\`; call \`${toolName("ask")}\` yourself, if what is missing`,
 		"is genuinely the user's to give; or work until you know, and answer then.",
 		"",
 		"The call that answers it:",

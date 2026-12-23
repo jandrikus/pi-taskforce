@@ -9,10 +9,10 @@
 
 import { existsSync } from "node:fs";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import type { Orchestration } from "../agents/orchestration.js";
+import type { ToolRegistrar } from "../naming/naming.js";
 import type { Taskforce } from "../runtime.js";
 import * as prompts from "../prompts/index.js";
 
@@ -30,7 +30,7 @@ export interface SubagentToolOptions {
 }
 
 export function registerSubagentTools(
-	pi: ExtensionAPI,
+	pi: ToolRegistrar,
 	tf: Taskforce,
 	orchestration: Orchestration,
 	options: SubagentToolOptions,

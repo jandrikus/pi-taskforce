@@ -352,6 +352,11 @@ The fields:
 - (mechanic) The block most likely to differ between two runs of the same agent is appended last, to keep the longest identical prefix for the cache.
 - (mechanic) A forked child carries its parent's appended blocks verbatim.
 - (context) The texts read as a colleague's suggestions. Nothing in them tells an agent to stop, wait or account for itself.
+- With `tools.naming: "native"`, the default, each model reads the tools under the names and parameters of its own harness: Claude as in Claude Code, GPT as in Codex, DeepSeek as in DeepSeek Harness. The family comes from the model's id. Any other model reads the names used in this document.
+- One tool has one implementation and exactly one active name. A name never gives access to a tool the session does not have, and `--tools`, `--exclude-tools` and a forked child's allowlist hold for every name.
+- Pi's `read`, `edit` and `write` are included for Claude and DeepSeek; Pi still does the work. GPT keeps Pi's file tools.
+- A model selected during a run takes over the names when that run has settled.
+- Agent definitions, settings and custom message types keep the names used in this document.
 
 ## 16. Commands and keys
 
@@ -370,5 +375,5 @@ The fields:
 - (context) `todos/` holds the directory rule, the parser and the watcher of §4 and §5. The parser is pure.
 - (context) `agents/` holds the definitions of §6, the child process and its watchdogs of §8, the supervisor, the child records of §9, and what a parent does with a child in §7 to §11.
 - (context) `ask/` holds the question of §12, the route of §13, and the two surfaces that render it.
-- (context) `tools/` is what the model may call, `prompts/` what it reads, `ui/` what the user sees.
+- (context) `tools/` is what the model may call, `naming/` what each model calls it, `prompts/` what it reads, `ui/` what the user sees.
 - (context) `index.ts` is wiring and holds no rules of its own.
