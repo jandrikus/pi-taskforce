@@ -7,7 +7,7 @@
  * use.
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
@@ -15,6 +15,7 @@ import { Text } from "@earendil-works/pi-tui";
 import type { AskBroker } from "../ask/broker.js";
 import { renderAskResult, validateAsk } from "../ask/schema.js";
 import type { AskResult } from "../ask/schema.js";
+import type { ToolRegistrar } from "../naming/naming.js";
 import * as prompts from "../prompts/index.js";
 
 const Option = Type.Object({
@@ -61,14 +62,14 @@ function text(body: string, details: Record<string, unknown> = {}) {
 	return { content: [{ type: "text" as const, text: body }], details };
 }
 
-export function registerAskTools(pi: ExtensionAPI, broker: AskBroker, options: { ask: boolean }): void {
+export function registerAskTools(pi: ToolRegistrar, broker: AskBroker, options: { ask: boolean }): void {
 	// §3. With asking off there is no `ask`, but a child's question still has to
 	// be answerable, so `answer_subagent` stays.
 	if (options.ask) registerAsk(pi, broker);
 	registerAnswer(pi, broker);
 }
 
-function registerAsk(pi: ExtensionAPI, broker: AskBroker): void {
+function registerAsk(pi: ToolRegistrar, broker: AskBroker): void {
 	pi.registerTool({
 		name: "ask",
 		label: "Ask",
@@ -145,7 +146,7 @@ function registerAsk(pi: ExtensionAPI, broker: AskBroker): void {
 	});
 }
 
-function registerAnswer(pi: ExtensionAPI, broker: AskBroker): void {
+function registerAnswer(pi: ToolRegistrar, broker: AskBroker): void {
 	pi.registerTool({
 		name: "answer_subagent",
 		label: "Answer subagent",

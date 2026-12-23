@@ -16,6 +16,7 @@ import { type AgentRecord, ChildRecords } from "./agents/records.js";
 import { ownToolLimits, Supervisor, type SupervisorHooks, type ToolLimits } from "./agents/supervisor.js";
 import { type Settings, loadSettings } from "./config/settings.js";
 import { projectConfigTrusted } from "./config/trust.js";
+import type { CanonicalTool } from "./naming/names.js";
 
 export const CONFIG_DIR = ".pi";
 
@@ -61,6 +62,8 @@ export class Taskforce {
 	readonly projectTrusted: boolean;
 	/** §8. The tool limits this process started under, read once, here, at load. */
 	readonly toolLimits: ToolLimits;
+	/** §15. What the current model calls a tool; its own name until the session knows the model. */
+	toolName: (tool: CanonicalTool) => string = (tool) => tool;
 
 	constructor(
 		readonly cwd: string,
@@ -175,6 +178,8 @@ export class Taskforce {
 				inheritedPrompt: options.ownPrompt,
 				parentModel: options.parentModel,
 				models: options.models,
+				nativeToolNames: this.settings.tools.naming === "native",
+				toolName: (tool) => this.toolName(tool),
 			},
 			options.hooks,
 		);

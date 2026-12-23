@@ -36,6 +36,8 @@ function fakePi() {
 		appendEntry: (type: string, data: unknown) => entries.push([type, data]),
 		sendMessage: () => {},
 		getActiveTools: () => [],
+		getAllTools: () => [],
+		setActiveTools: () => {},
 		getThinkingLevel: () => "off",
 		events: {
 			on: () => () => {},

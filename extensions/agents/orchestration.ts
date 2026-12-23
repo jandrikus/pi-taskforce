@@ -112,7 +112,7 @@ export class Orchestration {
 		const launch = describeLaunch(run.model, run.thinking);
 		const onLaunch = launch ? ` on ${launch}` : "";
 
-		const address = addressingBlock(child.uuid, definition.name);
+		const address = addressingBlock(child.uuid, definition.name, this.tf.toolName);
 		const unresolved = this.supervisor.unresolved.splice(0);
 		const missing =
 			unresolved.length > 0
@@ -203,10 +203,10 @@ export class Orchestration {
 
 		if (outcome.result !== null) {
 			const lead = outcome.failed || outcome.reason ? "What it wrote last:\n\n" : "";
-			parts.push(`${lead}${cut(outcome.result)}`);
+			parts.push(`${lead}${cut(outcome.result, this.tf.toolName)}`);
 		} else {
 			parts.push(
-				"It wrote no message. Ask it with messageSubagent what it found, or close it and decide what to do instead.",
+				`It wrote no message. Ask it with ${this.tf.toolName("messageSubagent")} what it found, or close it and decide what to do instead.`,
 			);
 		}
 		if (note) parts.push(note);
@@ -224,7 +224,7 @@ export class Orchestration {
 	findChild(uuid: string): AgentRecord | string {
 		return (
 			this.tf.children.get(uuid) ??
-			`\`${uuid}\` is not one of your subagents. Use \`listSubagents\` to find the right uuid.`
+			`\`${uuid}\` is not one of your subagents. Use \`${this.tf.toolName("listSubagents")}\` to find the right uuid.`
 		);
 	}
 
@@ -258,8 +258,8 @@ export class Orchestration {
 		this.onChange();
 		const name = `${child.type ?? "subagent"} \`${child.uuid}\``;
 		return stopped
-			? `Closed ${name}. It is idle now, and can be woken again with messageSubagent.`
-			: `${name} was not running. It stays idle, and can be woken again with messageSubagent.`;
+			? `Closed ${name}. It is idle now, and can be woken again with ${this.tf.toolName("messageSubagent")}.`
+			: `${name} was not running. It stays idle, and can be woken again with ${this.tf.toolName("messageSubagent")}.`;
 	}
 
 	/** The caller identity is bound to its RPC process, never supplied by the worker. */
@@ -277,12 +277,12 @@ export class Orchestration {
 		try {
 			const definition = this.tf.catalog.byName.get("design-advisor") ?? null;
 			const sent = await this.supervisor.messageChild(advisor, definition,
-				`Design question from worker ${workerId}. Reply directly in your final message. If you need clarification, state what is missing in that reply rather than calling ask.\n\n${question}`, continueMessage());
+				`Design question from worker ${workerId}. Reply directly in your final message. If you need clarification, state what is missing in that reply rather than asking a question back.\n\n${question}`, continueMessage());
 			const run = this.supervisor.runFor(id);
 			if (!sent.restarted || !run) return `Could not consult advisor: ${sent.error ?? "no consultation started"}`;
 			const outcome = await run.waitForEnd();
 			if (outcome.failed || outcome.reason || !outcome.result) return `No advisor reply: ${outcome.reason ?? "run ended without an answer"}.`;
-			return cut(outcome.result);
+			return cut(outcome.result, this.tf.toolName);
 		} finally { this.consulting.delete(id); }
 	}
 
@@ -334,18 +334,18 @@ export class Orchestration {
 }
 
 /** §7. The uuid, and the tools the child can be addressed with. */
-function addressingBlock(childId: AgentId, type: string): string {
+function addressingBlock(childId: AgentId, type: string, toolName: Taskforce["toolName"]): string {
 	return (
-		`Its uuid is \`${childId}\`. Use \`messageSubagent\` to steer it or ask a follow-up, and ` +
-		`\`closeSubagent\` to stop it. \`listSubagents\` finds this ${type} again.`
+		`Its uuid is \`${childId}\`. Use \`${toolName("messageSubagent")}\` to steer it or ask a follow-up, and ` +
+		`\`${toolName("closeSubagent")}\` to stop it. \`${toolName("listSubagents")}\` finds this ${type} again.`
 	);
 }
 
-function cut(body: string): string {
+function cut(body: string, toolName: Taskforce["toolName"]): string {
 	if (body.length <= REPORT_CAP) return body;
 	return (
 		`${body.slice(0, REPORT_CAP)}\n\n` +
 		"[The report was cut here, so whatever came after is missing. The subagent is idle, not gone: " +
-		"message it with messageSubagent and ask for the rest.]"
+		`message it with ${toolName("messageSubagent")} and ask for the rest.]`
 	);
 }

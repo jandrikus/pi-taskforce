@@ -1,10 +1,10 @@
 /** §7. One delegation tool. Agent types select defaults, not different call arguments. */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import { delegationProblem } from "../agents/definitions.js";
 import type { Orchestration } from "../agents/orchestration.js";
+import type { ToolRegistrar } from "../naming/naming.js";
 import type { Taskforce } from "../runtime.js";
 
 export interface SpawnRegistration {
@@ -25,7 +25,7 @@ export interface SpawnDetails {
 type SpawnResultDetails = SpawnDetails | { refused: true } | Record<string, never>;
 
 export function registerSpawnTools(
-	pi: ExtensionAPI,
+	pi: ToolRegistrar,
 	tf: Taskforce,
 	orchestration: Orchestration,
 	registration: SpawnRegistration,

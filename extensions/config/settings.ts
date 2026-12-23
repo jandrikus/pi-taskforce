@@ -56,11 +56,18 @@ export interface WorktreesSettings {
 	branchPrefix: string;
 }
 
+/** §15. What the tools are called. */
+export interface ToolsSettings {
+	/** `native`: the names of the model's own harness. `pi`: the same names for every model. */
+	naming: "native" | "pi";
+}
+
 export interface Settings {
 	todos: TodosSettings;
 	subagents: SubagentsSettings;
 	ask: AskSettings;
 	worktrees: WorktreesSettings;
+	tools: ToolsSettings;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -71,6 +78,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	},
 	ask: { enabled: true, notify: true },
 	worktrees: { dir: "{repo}/.pi/worktrees", baseRef: "head", branchPrefix: "taskforce/" },
+	tools: { naming: "native" },
 };
 
 export const PROJECT_SETTINGS_FILE = "pi-taskforce.json";
@@ -102,6 +110,7 @@ type SettingsPatch = {
 	subagents?: Partial<SubagentsSettings>;
 	ask?: Partial<AskSettings>;
 	worktrees?: Partial<WorktreesSettings>;
+	tools?: Partial<ToolsSettings>;
 };
 
 /** §3. The project file is read only for a trusted project (`config/trust.ts`). */
@@ -142,6 +151,7 @@ const SECTION_KEYS = {
 	]),
 	ask: new Set(["enabled", "notify"]),
 	worktrees: new Set(["dir", "baseRef", "branchPrefix"]),
+	tools: new Set(["naming"]),
 } as const;
 const BOOLEAN_KEYS = new Set(["enabled", "widget", "notify"]);
 const NUMBER_KEYS = new Set(["maxDepth", "maxRunning", "silenceTimeoutMs"]);
@@ -197,6 +207,9 @@ function readExplicitPatch(path: string): SettingsPatch {
 			if (key === "baseRef" && item !== "head" && item !== "fresh") {
 				throw new Error(`pi-taskforce: invalid ${ENV.config} ${path}: '${section}.${key}' must be "head" or "fresh"`);
 			}
+			if (key === "naming" && item !== "native" && item !== "pi") {
+				throw new Error(`pi-taskforce: invalid ${ENV.config} ${path}: '${section}.${key}' must be "native" or "pi"`);
+			}
 			if (STRING_LIST_KEYS.has(key) && (!Array.isArray(item) || item.some((entry) => typeof entry !== "string"))) {
 				throw new Error(`pi-taskforce: invalid ${ENV.config} ${path}: '${section}.${key}' must be an array of strings`);
 			}
@@ -211,6 +224,7 @@ function merge(base: Settings, patch: SettingsPatch): Settings {
 		subagents: { ...base.subagents, ...patch.subagents },
 		ask: { ...base.ask, ...patch.ask },
 		worktrees: { ...base.worktrees, ...patch.worktrees },
+		tools: { ...base.tools, ...patch.tools },
 	};
 }
 
@@ -237,6 +251,7 @@ function normalize(settings: Settings): Settings {
 			baseRef: settings.worktrees.baseRef === "fresh" ? "fresh" : "head",
 			branchPrefix: branchPrefix(settings.worktrees.branchPrefix),
 		},
+		tools: { naming: settings.tools.naming === "pi" ? "pi" : "native" },
 	};
 }
 

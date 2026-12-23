@@ -1,5 +1,6 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+
+import type { ToolRegistrar } from "../naming/naming.js";
 
 export const CONSULT_PREFIX = "pi-taskforce:consult:v1:";
 export const CONSULT_ENV = "PI_TASKFORCE_CONSULT";
@@ -7,7 +8,7 @@ export function isWorker(type: string | null): boolean {
 	return type === "worker" || type === "worker-sol";
 }
 
-export function registerConsult(pi: ExtensionAPI): void {
+export function registerConsult(pi: ToolRegistrar): void {
 	if (process.env[CONSULT_ENV] !== "1") return;
 	pi.registerTool({
 		name: "consultAdvisor", label: "Consult design advisor",

@@ -6,6 +6,7 @@
  *   agents/    definitions, the child processes, and what a parent does with them
  *   ask/       the question, where it goes, and the two surfaces that show it
  *   tools/     what the model can call
+ *   naming/    what each model calls it
  *   prompts/   what the model reads
  *   ui/        what the user sees
  */
@@ -27,6 +28,9 @@ import { ObserveFeature } from "./observe/feature.js";
 import { CHILD_ENTRY } from "./agents/records.js";
 import { settleWorktree, sweepWorktrees } from "./agents/worktree.js";
 import { ENV_IDENTITY, ENV_NO_PI_DOCS } from "./agents/supervisor.js";
+import { addFileOps } from "./naming/files.js";
+import { canonicalName, type CanonicalTool } from "./naming/names.js";
+import { Naming } from "./naming/naming.js";
 import * as prompts from "./prompts/index.js";
 import { type InheritedPrompt, Taskforce } from "./runtime.js";
 import { type SessionRef, todoDir } from "./todos/dir.js";
@@ -130,16 +134,25 @@ export default function (pi: ExtensionAPI) {
 	if (inherited) promptPlan.appended = inherited.appended;
 	else if (!todos) promptPlan.appended = buildAppendedPrompt(tf, promptPlan, null);
 
+	// §15. Every tool below is registered through this, so it also has the names of
+	// each model family; the session's model decides which one is active.
+	// pi-claude-code otherwise puts `mcp__pi__` before every name. An explicit value wins; children inherit it.
+	if (tf.settings.tools.naming === "native") process.env.PI_CLAUDE_CODE_NATIVE_TOOL_NAMES ??= "1";
+	const naming = new Naming(pi, { enabled: tf.settings.tools.naming === "native", cwd: tf.cwd });
+	tf.toolName = (tool) => naming.name(tool);
+	// A model changed during a run finishes it under the names its prompt uses.
+	let renameTo: { id: string } | null = null;
+
 	// §3. A switched-off feature registers no tools and adds no prompt text.
 	if (features.subagents) {
-		registerSubagentTools(pi, tf, orchestration, { withPromptText: promptPlan.subagentText });
-		registerSpawnTools(pi, tf, orchestration, {
+		registerSubagentTools(naming.registrar, tf, orchestration, { withPromptText: promptPlan.subagentText });
+		registerSpawnTools(naming.registrar, tf, orchestration, {
 			allowed: (name) => promptPlan.snippetTypes.includes(name),
 			registerRoster: promptPlan.registerRoster,
 		});
 	}
-	registerConsult(pi);
-	registerAskTools(pi, broker, { ask: features.ask });
+	registerConsult(naming.registrar);
+	registerAskTools(naming.registrar, broker, { ask: features.ask });
 	costs?.register(pi);
 	stats?.register(pi);
 	// Before any session starts, so a request cannot race the listener's setup.
@@ -174,8 +187,8 @@ export default function (pi: ExtensionAPI) {
 		broker.beginSession();
 		broker.useContext(ctx);
 		if (!tf.isRoot) {
-			const active = new Set(pi.getActiveTools());
-			const missing = tf.settings.subagents.sharedTools.filter((name) => !active.has(name));
+			const active = new Set(pi.getActiveTools().map(canonicalName));
+			const missing = tf.settings.subagents.sharedTools.filter((name) => !active.has(canonicalName(name)));
 			if (missing.length > 0) {
 				process.stderr.write(`pi-taskforce: required child tools unavailable: ${missing.join(", ")}\n`);
 				ctx.shutdown();
@@ -183,6 +196,7 @@ export default function (pi: ExtensionAPI) {
 			}
 		}
 		currentModel = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : null;
+		naming.apply(ctx.model);
 		modelRegistry = ctx.modelRegistry;
 		// §6. A pinned model is checked once, here, against the exact `provider/id`.
 		// One that does not resolve is named so it can be fixed, and its children run
@@ -290,21 +304,26 @@ export default function (pi: ExtensionAPI) {
 	// every call instead.
 	const forkAllowlist = tf.identity?.forked ? tf.toolLimits.enforced : null;
 	if (forkAllowlist) {
-		const allowed = new Set(forkAllowlist);
+		const allowed = new Set(forkAllowlist.map(canonicalName));
 		pi.on("tool_call", async (event) => {
-			if (allowed.has(event.toolName)) return undefined;
+			if (allowed.has(canonicalName(event.toolName))) return undefined;
 			return {
 				block: true,
 				reason:
 					`\`${event.toolName}\` is not one of the tools this subagent may call: ` +
-					`${forkAllowlist.join(", ")}. Do it with those, or say in your report what is left.`,
+					`${[...allowed].map((name) => naming.name(name as CanonicalTool)).join(", ")}. Do it with those, or say in your report what is left.`,
 			};
 		});
 	}
 
-	pi.on("model_select", async (event) => {
+	pi.on("model_select", async (event, ctx) => {
 		currentModel = { provider: event.model.provider, id: event.model.id };
+		if (ctx.isIdle()) naming.apply(event.model);
+		else renameTo = event.model;
 	});
+
+	// §15. Not behind the setting: a session may hold calls from before it changed.
+	pi.on("session_before_compact", async (event) => addFileOps(event.preparation));
 
 	pi.on("session_shutdown", async () => {
 		ctxRef = null;
@@ -365,7 +384,9 @@ export default function (pi: ExtensionAPI) {
 		if (identity) systemPrompt = `${identity}\n\n${stripLeadingParagraph(systemPrompt)}`;
 		if (process.env[ENV_NO_PI_DOCS] === "1") systemPrompt = stripPiDocs(systemPrompt);
 
-		return promptPlan.appended ? { systemPrompt: `${systemPrompt}\n\n${promptPlan.appended}` } : { systemPrompt };
+		systemPrompt = naming.withSkills(systemPrompt, event.systemPromptOptions?.skills);
+		const appended = naming.text(promptPlan.appended);
+		return appended ? { systemPrompt: `${systemPrompt}\n\n${appended}` } : { systemPrompt };
 	});
 
 	// ------------------------------------------------------ when an agent stops
@@ -419,6 +440,8 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("agent_settled", async (event, ctx) => {
 		ctxRef = ctx;
+		if (renameTo) naming.apply(renameTo);
+		renameTo = null;
 		broker.useContext(ctx);
 		broker.flushWake(ctx);
 		// §10. A run that settles normally has drained its follow-ups. After an abort

@@ -30,6 +30,7 @@ export interface LaunchChoice {
 }
 
 import { CONSULT_ENV } from "../tools/consult.js";
+import { canonicalName, type CanonicalTool, withEveryName } from "../naming/names.js";
 
 export interface SpawnControls {
 	advisor?: string;
@@ -81,6 +82,10 @@ export interface SupervisorContext {
 	parentModel?: () => ParentModel;
 	/** §6. pi's model registry, which a pinned model must match exactly. */
 	models?: () => ModelLookup | null;
+	/** §15. Whether a child registers its tools under its own model's names. */
+	nativeToolNames?: boolean;
+	/** §15. What this process's model calls a tool, which is also what a fork of it does. */
+	toolName?: (tool: CanonicalTool) => string;
 }
 
 export interface SupervisorHooks {
@@ -367,7 +372,7 @@ export class Supervisor {
 			);
 		}
 		if (definition.tools.length > 0) {
-			blocks.push(`The pi tools you may call are: ${this.toolAllowlist(definition)!.join(", ")}.`);
+			blocks.push(`The pi tools you may call are: ${this.toolAllowlist(definition)!.map((name) => this.context.toolName?.(name as CanonicalTool) ?? name).join(", ")}.`);
 		}
 		blocks.push(
 			"Any TODO lists in the conversation above are your parent's. Do not edit them; put your progress in your final message.",
@@ -452,6 +457,8 @@ export class Supervisor {
 			// pi lets an explicit `--tools` list override `--no-builtin-tools`, so a
 			// parent without pi's own tools must not hand them to a child by name.
 			if (tools && own.noBuiltinTools) tools = tools.filter((name) => !BUILTIN_TOOLS.has(name));
+			// §15. The child picks its names once it knows its model, so its list has them all.
+			if (tools && this.context.nativeToolNames) tools = withEveryName(tools);
 			if (tools) args.push("--tools", tools.join(","));
 			args.push(...own.restrictions);
 			// §6. The model is always named exactly, with its provider, so pi never
@@ -552,7 +559,7 @@ export class Supervisor {
 			"ask",
 			"answer_subagent",
 		];
-		return [...new Set([...definition.tools, ...ours, ...(this.context.sharedTools ?? [])])];
+		return [...new Set([...definition.tools.map(canonicalName), ...ours, ...(this.context.sharedTools ?? [])])];
 	}
 
 	private instructionsFile(definition: AgentDefinition): string | null {
