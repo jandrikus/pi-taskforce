@@ -11,7 +11,7 @@ import { type ExtensionAPI, formatSkillsForPrompt, type Skill } from "@earendil-
 
 import { FACES } from "./faces.js";
 import { type AnyTool, type FileTool, piFileTool } from "./files.js";
-import { canonicalNames, type CanonicalTool, FAMILIES, type Family, familyOf, hasShellTool, NAMES, nameFor, renderNames, SHELL_TOOLS } from "./names.js";
+import { canonicalNames, type CanonicalTool, CODEX_NEEDS, FAMILIES, type Family, familyOf, hasShellTool, NAMES, nameFor, renderNames, SHELL_TOOLS } from "./names.js";
 
 /** What a tool module needs from pi, so its tools can be registered under other names too. */
 export type ToolRegistrar = Pick<ExtensionAPI, "registerTool">;
@@ -35,7 +35,8 @@ export class Naming {
 
 	constructor(
 		private readonly pi: ExtensionAPI,
-		private readonly options: { enabled: boolean; cwd: string },
+		/** `allowed` is what a forked child may call: its active tools are its parent's. */
+		private readonly options: { enabled: boolean; cwd: string; allowed?: ReadonlySet<string> | null },
 	) {
 		if (!options.enabled) return;
 		const file = { cwd: options.cwd, autoResizeImages: () => pi.getSettings().images?.autoResize };
@@ -55,8 +56,9 @@ export class Naming {
 		this.registerAliases(tool.name as CanonicalTool);
 	}
 
-	/** The name the current model reads for a tool. */
-	name(tool: CanonicalTool): string {
+	/** The name the current model reads for a tool, or would in a child that may only call `allowed`. */
+	name(tool: CanonicalTool, allowed?: ReadonlySet<string>): string {
+		if (allowed && this.family === "gpt" && CODEX_NEEDS[tool]?.some((needed) => !allowed.has(needed))) return tool;
 		return this.current.get(tool) ?? tool;
 	}
 
@@ -76,14 +78,14 @@ export class Naming {
 		// A resumed session can bring back an alias of a `bash` that is now excluded.
 		if (!available.has("bash")) wantedTools.delete("bash");
 		this.withShellTools(wantedTools);
+		const { allowed } = this.options;
 		const usable = (tool: CanonicalTool): boolean => {
 			const info = available.get(tool);
-			return info !== undefined && wantedTools.has(tool) && !this.isForeign(tool, info.sourceInfo.source);
+			return info !== undefined && wantedTools.has(tool) && (!allowed || allowed.has(tool)) && !this.isForeign(tool, info.sourceInfo.source);
 		};
 		const freeform = (model?.compat as { supportsOpenAIGrammarTools?: boolean } | undefined)?.supportsOpenAIGrammarTools === true;
 		/** Whether this model can do a file tool's job the way Codex does. */
-		const asCodex = (tool: CanonicalTool): boolean =>
-			freeform && (tool === "read" ? usable("bash") : usable("edit") && usable("write"));
+		const asCodex = (tool: CanonicalTool): boolean => freeform && !!CODEX_NEEDS[tool]?.every(usable);
 		for (const canonical of wantedTools) {
 			const tool = canonical as CanonicalTool;
 			// Also drops an alias whose own tool is excluded from this session.

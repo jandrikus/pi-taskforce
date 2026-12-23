@@ -65,6 +65,13 @@ export function canonicalNames(name: string): string[] {
 	return name === NAMES.edit.gpt ? ["edit", "write"] : [canonicalName(name)];
 }
 
+/** What an agent must be allowed for Codex's version of a file tool to do the same job. */
+export const CODEX_NEEDS: Partial<Record<CanonicalTool, readonly CanonicalTool[]>> = {
+	read: ["read", "bash"],
+	edit: ["edit", "write"],
+	write: ["edit", "write"],
+};
+
 /** Every name the listed tools can have, so an allowlist admits the one the model gets. */
 export function withEveryName(tools: readonly string[]): string[] {
 	const out = new Set<string>();

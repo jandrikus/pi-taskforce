@@ -149,8 +149,10 @@ export default function (pi: ExtensionAPI) {
 	// each model family; the session's model decides which one is active.
 	// pi-claude-code otherwise puts `mcp__pi__` before every name. An explicit value wins; children inherit it.
 	if (tf.settings.tools.naming === "native") process.env.PI_CLAUDE_CODE_NATIVE_TOOL_NAMES ??= "1";
-	const naming = new Naming(pi, { enabled: tf.settings.tools.naming === "native", cwd: tf.cwd });
-	tf.toolName = (tool) => naming.name(tool);
+	const forkAllowlist = tf.identity?.forked ? tf.toolLimits.enforced : null;
+	const allowed = forkAllowlist && new Set(forkAllowlist.map(canonicalName));
+	const naming = new Naming(pi, { enabled: tf.settings.tools.naming === "native", cwd: tf.cwd, allowed });
+	tf.toolName = (tool, only) => naming.name(tool, only);
 	// A model changed during a run finishes it under the names its prompt uses.
 	let renameTo: { id: string } | null = null;
 
@@ -360,9 +362,7 @@ export default function (pi: ExtensionAPI) {
 	// §8. A forked child keeps its parent's tool roster, so its prompt and the
 	// provider's cache survive, and the allowlist it was given is enforced here on
 	// every call instead.
-	const forkAllowlist = tf.identity?.forked ? tf.toolLimits.enforced : null;
-	if (forkAllowlist) {
-		const allowed = new Set(forkAllowlist.map(canonicalName));
+	if (allowed) {
 		const names = new Set(withEveryName([...allowed]));
 		pi.on("tool_call", async (event) => {
 			if (names.has(event.toolName) || canonicalNames(event.toolName).every((name) => allowed.has(name))) return undefined;

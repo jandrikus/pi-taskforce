@@ -3,6 +3,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readd
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createEditTool } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { applyPatch, parsePatch, patchFiles } from "../extensions/naming/patch.js";
@@ -102,6 +103,35 @@ describe("§15 a patch", () => {
 		expect(files[0]!.patch).toContain("-old\n+new");
 		await apply("*** Update File: bin/run", "*** Move to: ./bin/run", "@@", "-new", "+newer");
 		expect(get("bin/run")).toBe("#!/bin/sh\nnewer\n");
+	});
+
+	it("gives a file that is moved over another its own mode", async () => {
+		put("run", "same\n");
+		put("old", "same\n");
+		chmodSync(join(dir, "run"), 0o755);
+		chmodSync(join(dir, "old"), 0o644);
+		await apply("*** Update File: run", "*** Move to: old");
+		expect(statSync(join(dir, "old")).mode & 0o777).toBe(0o755);
+		expect(existsSync(join(dir, "run"))).toBe(false);
+	});
+
+	it("takes a file that comes and goes within one patch", async () => {
+		expect((await apply("*** Add File: n", "+x", "*** Delete File: n")).files).toEqual([]);
+		await apply("*** Add File: n", "+x", "*** Update File: n", "*** Move to: m", "@@", "-x", "+y");
+		expect(tree(dir)).toEqual({ m: "y\n" });
+	});
+
+	it("does not deadlock with an edit that waits for two of its files", async () => {
+		// Pi's edit holds both spellings of a quoted name.
+		for (let round = 0; round < 150; round++) {
+			put("it's", "a\nb\n");
+			rmSync(join(dir, "it’s"), { force: true });
+			const patched = apply("*** Update File: it's", "@@", "-a", "+A", "*** Add File: it’s", "+q");
+			const start = performance.now();
+			while (performance.now() - start < round / 150) await new Promise((resolve) => setImmediate(resolve));
+			const edits = [1, 2, 3].map(() => createEditTool(dir).execute("e", { path: "it's", edits: [{ oldText: "b", newText: "bb" }] }).catch(() => {}));
+			await Promise.all([patched, ...edits]);
+		}
 	});
 
 	it("writes through a link and deletes only the link", async () => {

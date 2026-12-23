@@ -328,15 +328,17 @@ async function plan(hunks: readonly Hunk[], locate: (path: string) => string): P
 /** Write what `plan` worked out: new contents first, so a failure loses nothing. */
 async function commit(files: Map<string, FileState>): Promise<void> {
 	const done: string[] = [];
-	const changed = [...files].filter(([, { before, after }]) => (before === null) !== (after === null) || !before?.equals(after!));
-	for (const [key, { shown, before, after, mode, movedFrom }] of changed.sort(([, a], [, b]) => Number(a.after === null) - Number(b.after === null))) {
+	const changed = [...files].filter(([, { before, after, movedFrom }]) =>
+		after === null ? before !== null : movedFrom !== undefined || !before?.equals(after),
+	);
+	for (const [key, { shown, after, mode, movedFrom }] of changed.sort(([, a], [, b]) => Number(a.after === null) - Number(b.after === null))) {
 		try {
 			if (after === null) {
 				await rm(key);
 			} else {
 				await mkdir(dirname(key), { recursive: true });
 				await writeFile(key, after);
-				if (movedFrom && before === null && mode !== undefined) await chmod(key, mode & 0o777);
+				if (movedFrom && mode !== undefined) await chmod(key, mode & 0o777);
 			}
 		} catch (error) {
 			throw new Error(
@@ -391,12 +393,32 @@ async function patchFilesOnDisk(input: string, cwd: string, signal?: AbortSignal
 		return { text: ["Success. Updated the following files:", ...summary].join("\n"), files: changes(files) };
 	};
 	// Pi's own tools change a file under its queue, so a patch holds the queue of each of its files.
-	let locked = run;
-	for (const path of new Set(await Promise.all(named.map((path) => follow(locate(path)))))) {
-		const inner = locked;
-		locked = () => withFileMutationQueue(path, inner);
+	return holding([...new Set(await Promise.all(named.map((path) => follow(locate(path)))))], run);
+}
+
+/**
+ * Run with the queue of every file held. All are asked for in one go: Pi hands
+ * them out in the order asked, so another tool that wants two of them comes
+ * wholly before or after. Asking for one while holding another can deadlock.
+ */
+async function holding<T>(paths: readonly string[], run: () => Promise<T>): Promise<T> {
+	let release!: () => void;
+	const released = new Promise<void>((resolve) => (release = resolve));
+	const queues: Array<Promise<void>> = [];
+	const held = paths.map(
+		(path) => new Promise<void>((resolve, reject) => {
+			const queue = withFileMutationQueue(path, () => (resolve(), released));
+			queue.catch(reject);
+			queues.push(queue);
+		}),
+	);
+	try {
+		await Promise.all(held);
+		return await run();
+	} finally {
+		release();
+		await Promise.allSettled(queues);
 	}
-	return locked();
 }
 
 // -------------------------------------------------------------------- tool

@@ -155,6 +155,44 @@ describe("§15 the file tools of GPT", () => {
 		expect(again.seen[0]!.tools).not.toContain("write");
 	});
 
+	it("gives a fork that may not use Codex's version pi's own tool", async () => {
+		const parent = await start(GPT);
+		await parent.run();
+		expect(parent.seen[0]!.tools).toEqual(expect.arrayContaining(["apply_patch", "view_image"]));
+		const fork = async (...tools: string[]) => {
+			vi.stubEnv(ENV.agentId, "child");
+			vi.stubEnv(ENV.parentId, "root");
+			vi.stubEnv(ENV.agentType, "general");
+			vi.stubEnv(ENV.depth, "2");
+			vi.stubEnv(ENV.forked, "1");
+			vi.stubEnv(ENV.tools, JSON.stringify(tools));
+			try {
+				return await start(GPT, { sm: parent.sessionManager });
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		};
+		// With all of them it keeps its parent's tools, and so the provider's cache.
+		const full = await fork("read", "bash", "edit", "write");
+		await full.run();
+		expect(full.seen[0]!.tools).toEqual(parent.seen[0]!.tools);
+		writeFileSync(join(root, "a.txt"), "one\n");
+		const { run, seen } = await fork("read", "edit");
+		const [read] = await run({ name: "read", arguments: { path: join(root, "a.txt") } });
+		const [edit, write, shell] = await run(
+			{ name: "edit", arguments: { path: join(root, "a.txt"), edits: [{ oldText: "one", newText: "two" }] } },
+			{ name: "write", arguments: { path: join(root, "b.txt"), content: "no" } },
+			{ name: "exec_command", arguments: { cmd: "echo no" } },
+		);
+		expect(seen[0]!.tools).not.toContain("apply_patch");
+		expect(seen[0]!.tools).not.toContain("view_image");
+		expect(read).toMatchObject({ error: false });
+		expect(read!.text).toContain("one");
+		expect(edit).toMatchObject({ error: false });
+		expect(write!.text).toContain("is not one of the tools this subagent may call: read, edit.");
+		expect(shell!.text).toContain("is not one of the tools this subagent may call");
+	});
+
 	it("tells GPT to load skills through its shell", async () => {
 		const { run, seen } = await start(GPT, { skill: true });
 		await run();

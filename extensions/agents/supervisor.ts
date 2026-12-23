@@ -85,7 +85,7 @@ export interface SupervisorContext {
 	/** §15. Whether a child registers its tools under its own model's names. */
 	nativeToolNames?: boolean;
 	/** §15. What this process's model calls a tool, which is also what a fork of it does. */
-	toolName?: (tool: CanonicalTool) => string;
+	toolName?: (tool: CanonicalTool, allowed?: ReadonlySet<string>) => string;
 }
 
 export interface SupervisorHooks {
@@ -372,7 +372,9 @@ export class Supervisor {
 			);
 		}
 		if (definition.tools.length > 0) {
-			blocks.push(`The pi tools you may call are: ${this.toolAllowlist(definition)!.map((name) => this.context.toolName?.(name as CanonicalTool) ?? name).join(", ")}.`);
+			const allowed = new Set(this.toolAllowlist(definition));
+			const names = new Set([...allowed].map((name) => this.context.toolName?.(name as CanonicalTool, allowed) ?? name));
+			blocks.push(`The pi tools you may call are: ${[...names].join(", ")}.`);
 		}
 		blocks.push(
 			"Any TODO lists in the conversation above are your parent's. Do not edit them; put your progress in your final message.",
