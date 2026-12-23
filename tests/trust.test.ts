@@ -44,7 +44,7 @@ describe("§3, §6 project trust", () => {
 	it("passes the root's decision down to a child", () => {
 		const identity = {
 			agentId: "c", parentId: "p", agentType: "general", depth: 2, maxDepth: 3, maxRunning: 8, silenceTimeoutMs: 600_000, tools: null,
-			features: { todos: true, subagents: true, ask: true }, forked: false, forkPath: false, spawnable: null,
+			features: { todos: true, subagents: true, ask: true, shells: true }, forked: false, forkPath: false, spawnable: null,
 		};
 		expect(readChildIdentity(buildChildEnv({ ...identity, projectTrusted: true }))?.projectTrusted).toBe(true);
 		expect(readChildIdentity(buildChildEnv({ ...identity, projectTrusted: false }))?.projectTrusted).toBe(false);

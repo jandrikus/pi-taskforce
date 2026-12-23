@@ -56,6 +56,12 @@ export interface WorktreesSettings {
 	branchPrefix: string;
 }
 
+/** §17. */
+export interface ShellsSettings {
+	/** `bash` with background commands, `monitor` and the tools that go with them. Off: Pi's own `bash`. */
+	enabled: boolean;
+}
+
 /** §15. What the tools are called. */
 export interface ToolsSettings {
 	/** `native`: the names of the model's own harness. `pi`: the same names for every model. */
@@ -68,6 +74,7 @@ export interface Settings {
 	ask: AskSettings;
 	worktrees: WorktreesSettings;
 	tools: ToolsSettings;
+	shells: ShellsSettings;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -79,6 +86,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	ask: { enabled: true, notify: true },
 	worktrees: { dir: "{repo}/.pi/worktrees", baseRef: "head", branchPrefix: "taskforce/" },
 	tools: { naming: "native" },
+	shells: { enabled: true },
 };
 
 export const PROJECT_SETTINGS_FILE = "pi-taskforce.json";
@@ -111,6 +119,7 @@ type SettingsPatch = {
 	ask?: Partial<AskSettings>;
 	worktrees?: Partial<WorktreesSettings>;
 	tools?: Partial<ToolsSettings>;
+	shells?: Partial<ShellsSettings>;
 };
 
 /** §3. The project file is read only for a trusted project (`config/trust.ts`). */
@@ -152,6 +161,7 @@ const SECTION_KEYS = {
 	ask: new Set(["enabled", "notify"]),
 	worktrees: new Set(["dir", "baseRef", "branchPrefix"]),
 	tools: new Set(["naming"]),
+	shells: new Set(["enabled"]),
 } as const;
 const BOOLEAN_KEYS = new Set(["enabled", "widget", "notify"]);
 const NUMBER_KEYS = new Set(["maxDepth", "maxRunning", "silenceTimeoutMs"]);
@@ -225,6 +235,7 @@ function merge(base: Settings, patch: SettingsPatch): Settings {
 		ask: { ...base.ask, ...patch.ask },
 		worktrees: { ...base.worktrees, ...patch.worktrees },
 		tools: { ...base.tools, ...patch.tools },
+		shells: { ...base.shells, ...patch.shells },
 	};
 }
 
@@ -252,6 +263,7 @@ function normalize(settings: Settings): Settings {
 			branchPrefix: branchPrefix(settings.worktrees.branchPrefix),
 		},
 		tools: { naming: settings.tools.naming === "pi" ? "pi" : "native" },
+		shells: { enabled: Boolean(settings.shells.enabled) },
 	};
 }
 

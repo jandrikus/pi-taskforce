@@ -2,103 +2,30 @@
  * §15. Tool names on a real AgentSession: what reaches the provider, and what a
  * call under each name does. The model is a script; there is no network.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
-import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { describe, expect, it, vi } from "vitest";
 
 import { ENV } from "../extensions/agents/env.js";
-import taskforce from "../extensions/index.js";
 import { FACES } from "../extensions/naming/faces.js";
 import { addFileOps } from "../extensions/naming/files.js";
-import { canonicalName, FAMILIES, familyOf, NAMES, renderNames, withEveryName } from "../extensions/naming/names.js";
-
-const modelOf = (id: string) => ({
-	id, name: id, provider: "synthetic", api: "synthetic", reasoning: false, input: ["text"],
-	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100_000, maxTokens: 100,
-}) as any;
-const CLAUDE = modelOf("claude-opus-5-6");
-const GPT = modelOf("gpt-6.3-astra");
-const DEEPSEEK = modelOf("deepseek-v4-pro");
-const OTHER = modelOf("mimo-v2.5-pro");
-
-type Call = { name: string; arguments: Record<string, unknown> };
-type Seen = { system: string; tools: string[]; schemas: Record<string, any> };
-
-let root: string;
-const open: any[] = [];
-beforeEach(() => {
-	root = mkdtempSync(join(tmpdir(), "taskforce-naming-"));
-	process.env[ENV.config] = join(root, "settings.json");
-	writeFileSync(process.env[ENV.config]!, "{}");
-});
-afterEach(async () => {
-	for (const session of open.splice(0)) session.dispose();
-	delete process.env[ENV.config];
-	rmSync(root, { recursive: true, force: true });
-});
-
-async function start(model: any, options: { naming?: string; sm?: SessionManager; session?: object; skill?: boolean } = {}) {
-	if (options.naming) writeFileSync(process.env[ENV.config]!, JSON.stringify({ tools: { naming: options.naming } }));
-	const settingsManager = SettingsManager.inMemory();
-	const sessionManager = options.sm ?? SessionManager.inMemory(root);
-	const skill = { name: "demo", description: "A demo skill", filePath: join(root, "SKILL.md"), baseDir: root, disableModelInvocation: false, sourceInfo: { path: root, source: "test", scope: "user", origin: "top-level" } };
-	const loader = new DefaultResourceLoader({
-		cwd: root, agentDir: join(root, "agent"), settingsManager,
-		noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
-		extensionFactories: [taskforce],
-		...(options.skill ? { skillsOverride: () => ({ skills: [skill], diagnostics: [] }) } : {}),
-	} as any);
-	await loader.reload();
-	const { session } = await createAgentSession({
-		cwd: root, agentDir: join(root, "agent"), settingsManager, resourceLoader: loader, sessionManager, model, ...options.session,
-	} as any);
-	open.push(session);
-	(session as any)._modelRuntime.hasConfiguredAuth = () => true;
-	(session as any)._modelRuntime.checkAuth = async () => ({ source: "test" });
-	const seen: Seen[] = [];
-	const script: Call[][] = [];
-	(session as any).agent.streamFunction = (current: any, context: any) => {
-		const tools = getCurrentTools(context.messages);
-		seen.push({
-			system: JSON.stringify(context.messages.filter((m: any) => m.role === "system").map((m: any) => [m.content, m.sections])).replaceAll("\\n", "\n"),
-			tools: tools.map((tool) => tool.name),
-			schemas: Object.fromEntries(tools.map((tool) => [tool.name, tool.parameters])),
-		});
-		const calls = script.shift() ?? [];
-		const stream = createAssistantMessageEventStream();
-		const message = {
-			role: "assistant", api: "synthetic", provider: "synthetic", model: current.id, timestamp: Date.now(),
-			content: calls.length ? calls.map((call, index) => ({ type: "toolCall", id: `c${seen.length}-${index}`, ...call })) : [{ type: "text", text: "ok" }],
-			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-			stopReason: calls.length ? "toolUse" : "stop",
-		} as any;
-		queueMicrotask(() => stream.push({ type: "done", reason: message.stopReason, message }));
-		return stream;
-	};
-	await session.bindExtensions({} as any);
-	const run = async (...calls: Call[]) => {
-		if (calls.length) script.push(calls);
-		await session.prompt("go");
-		return session.messages.filter((m: any) => m.role === "toolResult").slice(-calls.length || undefined)
-			.map((m: any) => ({ error: m.isError, text: m.content.map((part: any) => part.text ?? "").join("") }));
-	};
-	return { session, sessionManager, seen, run };
-}
+import { canonicalName, FAMILIES, familyOf, hasShellTool, NAMES, renderNames, SHELL_TOOLS, withEveryName } from "../extensions/naming/names.js";
+import { type Call, CLAUDE, DEEPSEEK, GPT, OTHER, root, start } from "./setup/session.js";
 
 const SHARED = ["listSubagents", "messageSubagent", "closeSubagent", "subagent", "ask", "answer_subagent"] as const;
 const named = (family: "claude" | "gpt" | "deepseek" | null, tools: readonly string[]) =>
-	tools.map((tool) => (family && (NAMES as any)[tool]?.[family]) || tool).sort();
+	[...new Set([...tools, ...(tools.includes("bash") ? SHELL_TOOLS.filter((tool) => hasShellTool(tool, family)) : [])]
+		.map((tool) => (family && (NAMES as any)[tool]?.[family]) || tool))].sort();
 
 describe("§15 the name table", () => {
 	it("traces every name back to one tool", () => {
 		for (const [tool, names] of Object.entries(NAMES)) {
-			for (const name of Object.values(names)) expect(canonicalName(name)).toBe(tool);
+			// Claude stops a shell with the tool that closes a subagent.
+			for (const name of Object.values(names)) expect(canonicalName(name)).toBe(name === "TaskStop" ? "closeSubagent" : tool);
 			expect(withEveryName([tool])).toEqual([...new Set([tool, ...Object.values(names)])]);
 		}
-		expect(canonicalName("bash")).toBe("bash");
+		expect(canonicalName("grep")).toBe("grep");
 	});
 
 	it("knows a family from the model id, whoever serves it", () => {
@@ -130,7 +57,7 @@ describe("§15 what the provider is sent", () => {
 		expect([...seen[0]!.tools].sort()).toEqual(named(family, ["read", "bash", "edit", "write", ...SHARED]));
 		// No name of another family is left anywhere in the prompt.
 		const own = new Set(seen[0]!.tools);
-		for (const name of ["listSubagents", "messageSubagent", "closeSubagent", "spawn_agent", "SendMessage", "followup_task", "send_message", "TaskStop"]) {
+		for (const name of ["listSubagents", "messageSubagent", "closeSubagent", "spawn_agent", "SendMessage", "followup_task", "send_message", "TaskStop", "readShell", "stopShell", "write_stdin", "job_output", "Monitor"]) {
 			if (!own.has(name)) expect(seen[0]!.system).not.toContain(name);
 		}
 	});

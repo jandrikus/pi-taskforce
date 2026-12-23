@@ -20,7 +20,7 @@ function context(overrides: Partial<SupervisorContext> = {}): SupervisorContext 
 	return {
 		cwd: "/tmp",
 		self,
-		features: { todos: true, subagents: true, ask: true },
+		features: { todos: true, subagents: true, ask: true, shells: true },
 		maxDepth: 3,
 		maxRunning: 8,
 		silenceTimeoutMs: 600_000,
@@ -148,7 +148,7 @@ describe("shared baseline on every launch path", () => {
 		for (const resume of [false, true]) {
 			it(`keeps infrastructure, role access and skills with fork=${fork}, resume=${resume}`, () => {
 				const extension = fileURLToPath(new URL("./fixtures/fake-pi.mjs", import.meta.url));
-				const definition = parseDefinition(`name: scout\nlabel: Scout\ntools: [read]\nextensions: [${extension}]`, "/tmp/scout.yml", "user");
+				const definition = parseDefinition(`name: scout\nlabel: Scout\ntools: [read, monitor]\nextensions: [${extension}]`, "/tmp/scout.yml", "user");
 				const ctx = context({ sharedExtensions: [extension, extension], sharedTools: ["search", "fetch", "recall"], skillPaths: ["/skills/test/SKILL.md"] });
 				const supervisor = new Supervisor(ctx, hooks);
 				const build = supervisor as unknown as { buildLaunchSpec: (...args: unknown[]) => { args: string[]; env: Record<string, string> } };
@@ -161,6 +161,8 @@ describe("shared baseline on every launch path", () => {
 					const allowed = fork ? JSON.parse(spec.env.PI_TASKFORCE_TOOLS!) : spec.args[spec.args.indexOf("--tools") + 1]!.split(",");
 					for (const tool of ["read", "search", "fetch", "recall"]) expect(allowed).toContain(tool);
 					expect(allowed).not.toContain("write");
+					// A monitor runs commands, so it needs `bash`.
+					expect(allowed).not.toContain("monitor");
 				} finally { supervisor.cleanUp(); }
 			});
 		}

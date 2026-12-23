@@ -677,7 +677,7 @@ function supervisorContext(overrides: Partial<SupervisorContext> = {}): Supervis
 	return {
 		cwd: "/tmp",
 		self: { uuid: "root", parentUuid: null, type: null, failed: false, sessionFile: null, spawnedAt: 0, depth: 1, forked: false },
-		features: { todos: true, subagents: true, ask: true },
+		features: { todos: true, subagents: true, ask: true, shells: true },
 		maxDepth: 3,
 		maxRunning: 8,
 		silenceTimeoutMs: 600_000,

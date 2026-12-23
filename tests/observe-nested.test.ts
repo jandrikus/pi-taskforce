@@ -176,7 +176,7 @@ describe("nested channel environment", () => {
 				maxDepth: 3,
 				maxRunning: 4,
 				silenceTimeoutMs: 1000,
-				features: { todos: true, subagents: true, ask: true },
+				features: { todos: true, subagents: true, ask: true, shells: true },
 				forked: false,
 				forkPath: false,
 				spawnable: null,

@@ -65,7 +65,7 @@ describe("§8 a child's environment", () => {
 			...withoutTaskforceEnv({ [ENV.forkPath]: "1", PI_TASKFORCE_PROMPT: "{}" }),
 			...buildChildEnv({
 				agentId: "g", parentId: "c", agentType: "general", depth: 3, maxDepth: 3, maxRunning: 8,
-				silenceTimeoutMs: 600_000, features: { todos: true, subagents: true, ask: true },
+				silenceTimeoutMs: 600_000, features: { todos: true, subagents: true, ask: true, shells: true },
 				forked: false, forkPath: false, spawnable: null, projectTrusted: false, tools: null,
 			}),
 		};
@@ -113,7 +113,7 @@ function supervisorContext(overrides: Partial<SupervisorContext> = {}): Supervis
 	return {
 		cwd: "/tmp",
 		self: { uuid: "root", parentUuid: null, type: null, failed: false, sessionFile: null, spawnedAt: 0, depth: 1, forked: false },
-		features: { todos: true, subagents: true, ask: true },
+		features: { todos: true, subagents: true, ask: true, shells: true },
 		maxDepth: 3,
 		maxRunning: 8,
 		silenceTimeoutMs: 600_000,
