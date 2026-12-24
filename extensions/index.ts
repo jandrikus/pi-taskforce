@@ -52,7 +52,7 @@ const QUESTION_MESSAGE = "pi-taskforce-question";
 /** §17. Notes which background shells a session started and which of them ended. */
 const SHELL_ENTRY = "pi-taskforce-shell";
 /** A waiting subagent says so, or its parent would take the silence for a hang. */
-const SHELL_HEARTBEAT_MS = 5000;
+const HEARTBEAT_MS = 5000;
 
 export default function (pi: ExtensionAPI) {
 	const tf = new Taskforce(process.cwd(), (record) => pi.appendEntry(CHILD_ENTRY, record));
@@ -95,6 +95,7 @@ export default function (pi: ExtensionAPI) {
 			todoWidget?.refresh(ctxRef);
 			refreshRunWidget(tf, ctxRef);
 			refreshShellStatus(tf, ctxRef);
+			refreshWaitingStatus(tf, ctxRef);
 			refreshQuestionStatus(
 				ctxRef,
 				broker.waitingCount + broker.recoveredCount,
@@ -316,7 +317,14 @@ export default function (pi: ExtensionAPI) {
 					{ triggerTurn: false },
 				);
 			}
-			if (!tf.isRoot) heartbeat = setInterval(() => refreshShellStatus(tf, ctxRef), SHELL_HEARTBEAT_MS);
+		}
+		if (!tf.isRoot) {
+			heartbeat = setInterval(() => {
+				refreshShellStatus(tf, ctxRef);
+				refreshWaitingStatus(tf, ctxRef);
+			}, HEARTBEAT_MS);
+			// It must not keep a process alive that has nothing left to do.
+			heartbeat.unref();
 		}
 		costs?.bind(ctx);
 		stats?.bind(ctx);
@@ -733,6 +741,20 @@ function refreshShellStatus(tf: Taskforce, ctx: ExtensionContext | null): void {
 	ctx.ui.setStatus("pi-taskforce-shells", running.length === 0 ? undefined : tf.isRoot ? text : `${text}: ${running.map(outcome).join(", ")}`);
 }
 let shellStatusShown = false;
+
+/**
+ * §8. Tells the parent of this subagent that it waits for its own subagents. Each
+ * level reports only on its direct children: one that hangs is stopped by its own
+ * parent, and this status ends with it.
+ */
+function refreshWaitingStatus(tf: Taskforce, ctx: ExtensionContext | null): void {
+	if (tf.isRoot || !ctx) return;
+	const running = tf.supervisor?.liveRuns.length ?? 0;
+	if (running === 0 && !waitingStatusShown) return;
+	waitingStatusShown = running > 0;
+	ctx.ui.setStatus("pi-taskforce-waiting", running === 0 ? undefined : `waiting for ${running} subagent${running === 1 ? "" : "s"}`);
+}
+let waitingStatusShown = false;
 
 /** §17. Shells this branch started whose end it never recorded: they went with their process. */
 function lostShells(branch: readonly unknown[]): Array<{ id: string; title: string }> {

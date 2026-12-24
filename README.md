@@ -476,6 +476,7 @@ The following list contains all supported settings.
 - `worktrees.branchPrefix` comes before the worktree's name, `<type>-<first 8 characters of the child's uuid>`, to give the branch.
   Values range from 1 to 64.
 - `subagents.silenceTimeoutMs` limits how long a child can remain silent during a run before the extension stops it as unresponsive.
+  A child that waits for a background command or for its own subagents reports this every 5 seconds, so it does not count as silent.
 - `ask.notify` enables the bell and desktop notification when a question appears.
 - `tools.naming` is what each model reads as the tools' names and parameters.
   `native` gives Claude the ones of Claude Code, GPT those of Codex and DeepSeek those of DeepSeek Harness, chosen from the model's id; other models get the names in this README.
