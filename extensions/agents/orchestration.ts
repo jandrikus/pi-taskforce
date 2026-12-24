@@ -82,7 +82,8 @@ export class Orchestration {
 		const childId = randomUUID();
 		let worktree: ChildWorktree | undefined;
 		if (controls.worktree) {
-			const made = await createWorktree(this.tf.cwd, `${definition.name}-${childId.slice(0, 8)}`, this.tf.settings.worktrees);
+			const name = controls.worktreeName ?? `${definition.name}-${childId.slice(0, 8)}`;
+			const made = await createWorktree(this.tf.cwd, name, this.tf.settings.worktrees);
 			if (typeof made === "string") return { text: made, child: null };
 			worktree = made;
 			goal = `${goal}\n\n${worktreeGoalNote(made, await checkoutTop(this.tf.cwd))}`;
