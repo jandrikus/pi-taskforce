@@ -294,6 +294,9 @@ describe("§15 the arguments the shared tools run with", () => {
 		expect(args("subagent", "claude", { description: "d", prompt: "p", subagent_type: "scout", isolation: "worktree" })).toEqual({ type: "scout", goal: "p", worktree: true });
 		expect(args("subagent", "gpt", { task_name: "d", message: "p", fork_turns: "all" })).toEqual({ goal: "p", fork: true });
 		expect(args("subagent", "gpt", { task_name: "d", message: "p" })).toEqual({ goal: "p" });
+		expect(args("subagent", "claude", { description: "d", prompt: "p", worktree_name: "a" })).toEqual({ goal: "p", worktreeName: "a" });
+		expect(args("subagent", "gpt", { task_name: "d", message: "p", worktree_name: "a" })).toEqual({ goal: "p", worktreeName: "a" });
+		expect(args("subagent", "deepseek", { description: "d", prompt: "p", worktree_name: "a" })).toEqual({ goal: "p", worktreeName: "a" });
 		expect(args("subagent", "deepseek", { description: "d", prompt: "p", agent_preset: "scout", fork: false })).toEqual({ type: "scout", goal: "p", fork: false });
 	});
 

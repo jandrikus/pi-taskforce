@@ -36,6 +36,8 @@ export interface SpawnControls {
 	advisor?: string;
 	fork: boolean;
 	worktree?: boolean;
+	/** §7. Replaces the generated name of the worktree's directory and branch. */
+	worktreeName?: string;
 }
 
 export interface SpawnRequest {

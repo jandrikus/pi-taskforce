@@ -130,6 +130,7 @@ const advisor = Type.Optional(Type.String({ minLength: 1, description: "Grant th
 const fork = Type.Optional(Type.Boolean({ description: "Override the type's default. true copies your conversation into the child" }));
 const WORKTREE = "own git worktree and branch, from your last commit by default: your uncommitted changes are not in it. Removed again if the child changed nothing. Use it for each of two or more children that edit the same repository";
 const worktree = Type.Optional(Type.Boolean({ description: `true runs the child in its ${WORKTREE}` }));
+const worktreeName = Type.Optional(Type.String({ minLength: 1, description: "Name for the worktree, used for its directory and branch instead of a generated one. Implies a worktree. Refused when the directory or branch exists already" }));
 const GOAL = "The child's goal: complete context, constraints and how to verify the result";
 const prompt = Type.String({ minLength: 1, description: GOAL });
 const summary = text("A short (3-5 word) description of the task");
@@ -147,6 +148,7 @@ const agent: Record<Family, Face> = {
 			prompt,
 			subagent_type: agentType,
 			isolation: Type.Optional(StringEnum(["worktree"] as const, { description: `"worktree" runs the child in its ${WORKTREE}` })),
+			worktree_name: worktreeName,
 			fork,
 			advisor,
 		}, strict),
@@ -154,6 +156,7 @@ const agent: Record<Family, Face> = {
 			type: params?.subagent_type,
 			goal: params?.prompt,
 			worktree: params?.isolation === "worktree" ? true : undefined,
+			worktreeName: params?.worktree_name,
 			fork: params?.fork,
 			advisor: params?.advisor,
 		}),
@@ -165,6 +168,7 @@ const agent: Record<Family, Face> = {
 			agent_type: agentType,
 			fork_turns: Type.Optional(StringEnum(["none", "all"] as const, { description: "Parent history to inherit. Omit for the type's default, which is `none` unless its description says otherwise" })),
 			worktree,
+			worktree_name: worktreeName,
 			advisor,
 		}, strict),
 		toArgs: (params) => given({
@@ -172,16 +176,18 @@ const agent: Record<Family, Face> = {
 			goal: params?.message,
 			fork: params?.fork_turns === undefined ? undefined : params.fork_turns === "all",
 			worktree: params?.worktree,
+			worktreeName: params?.worktree_name,
 			advisor: params?.advisor,
 		}),
 	},
 	deepseek: {
-		parameters: Type.Object({ description: summary, prompt, agent_preset: agentType, fork, worktree, advisor }, strict),
+		parameters: Type.Object({ description: summary, prompt, agent_preset: agentType, fork, worktree, worktree_name: worktreeName, advisor }, strict),
 		toArgs: (params) => given({
 			type: params?.agent_preset,
 			goal: params?.prompt,
 			fork: params?.fork,
 			worktree: params?.worktree,
+			worktreeName: params?.worktree_name,
 			advisor: params?.advisor,
 		}),
 	},

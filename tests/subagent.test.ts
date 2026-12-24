@@ -80,7 +80,7 @@ describe("§7 subagent", () => {
 		expect(tools.has("general")).toBe(false);
 		expect(tools.has("delegate")).toBe(false);
 		const schema = tools.get("subagent")!.parameters;
-		expect(Object.keys(schema.properties)).toEqual(["type", "advisor", "goal", "fork", "worktree"]);
+		expect(Object.keys(schema.properties)).toEqual(["type", "advisor", "goal", "fork", "worktree", "worktreeName"]);
 		expect(schema.required).toEqual(["goal"]);
 		expect(schema.properties.type!.default).toBe("general");
 		expect(Check(schema, { goal: "Do it" })).toBe(true);
@@ -135,6 +135,25 @@ describe("§7 subagent", () => {
 			await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
 			expect(sendMessage.mock.calls[0]![0].content).toContain("changed nothing in its worktree");
 			expect(existsSync(child.worktree!.path)).toBe(false);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("gives a worktree the name the parent chose, and never reuses one", async () => {
+		const dir = realpathSync(mkdtempSync(join(tmpdir(), "tf-spawn-named-")));
+		try {
+			for (const args of [["init", "-q"], ["-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], ["branch", "taskforce/taken"]]) {
+				execFileSync("git", args, { cwd: dir });
+			}
+			const { spawn, call, entries } = setup({ cwd: dir });
+			expect(await call("subagent", { goal: "Edit it", worktreeName: "um-atlas" })).toContain("on branch `taskforce/um-atlas`");
+			expect(entries[0]!.worktree?.path).toBe(join(dir, ".pi", "worktrees", "um-atlas"));
+			expect(await call("subagent", { goal: "Edit it", worktreeName: "taken" })).toMatch(/could not be created: .*already exists/);
+			for (const worktreeName of ["../out", "a/b", "-b", "a..b", "a.lock", ""]) {
+				expect(await call("subagent", { goal: "Edit it", worktreeName })).toContain("is not a worktree name");
+			}
+			expect(spawn).toHaveBeenCalledOnce();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

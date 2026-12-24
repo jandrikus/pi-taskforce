@@ -59,6 +59,10 @@ export async function createWorktree(
 	name: string,
 	settings: WorktreesSettings,
 ): Promise<ChildWorktree | string> {
+	// The name is one path component and part of a branch name, whoever chose it.
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) || name.includes("..") || /(\.|\.lock)$/.test(name)) {
+		return `${JSON.stringify(name)} is not a worktree name: use letters, digits, \`.\`, \`_\` and \`-\`, and start with a letter or digit.`;
+	}
 	let top: string;
 	let common: string;
 	try {

@@ -54,6 +54,7 @@ export function registerSpawnTools(
 			goal: Type.String({ minLength: 1, description: "Complete goal, context, constraints and how to verify the result" }),
 			fork: Type.Optional(Type.Boolean({ description: "Override the type's default. true copies your conversation into the child" })),
 			worktree: Type.Optional(Type.Boolean({ description: "true runs the child in its own git worktree and branch, from your last commit by default: your uncommitted changes are not in it. Removed again if the child changed nothing. Use it for each of two or more children that edit the same repository" })),
+			worktreeName: Type.Optional(Type.String({ minLength: 1, description: "Name for the worktree, used for its directory and branch instead of a generated one. Implies a worktree. Refused when the directory or branch exists already" })),
 		}, { additionalProperties: false }),
 		async execute(_id, params): Promise<{ content: Array<{ type: "text"; text: string }>; details: SpawnResultDetails }> {
 			const refuse = (body: string) => ({
@@ -72,7 +73,8 @@ export function registerSpawnTools(
 			const controls = {
 				...(params.advisor !== undefined ? { advisor: params.advisor } : {}),
 				fork: params.fork ?? definition.fork,
-				...(params.worktree ? { worktree: true } : {}),
+				...(params.worktree || params.worktreeName !== undefined ? { worktree: true } : {}),
+				...(params.worktreeName !== undefined ? { worktreeName: params.worktreeName } : {}),
 			};
 			const { text, child } = await orchestration.spawn(definition, params.goal, controls);
 			// §16. A frontend links the call to the child's own transcript through
