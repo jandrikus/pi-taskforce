@@ -43,9 +43,12 @@ export interface LaunchSpec {
 }
 
 import { CONSULT_PREFIX } from "../tools/consult.js";
+import { IDENTITY_WARNING_PREFIX } from "./identity.js";
 
 export interface RunHooks {
 	onConsult?(question: string): Promise<string> | undefined;
+	/** The child, or one below it, could not apply its identity (§6). */
+	onIdentityWarning?(message: string): void;
 	/** The child reported its session file; the path is recorded at once (§8). */
 	onSessionFile(path: string): void;
 	/** A question arrived from the child, and is waiting for an answer (§13). */
@@ -524,6 +527,11 @@ export class ChildRun {
 				(value) => this.process.write({ type: "extension_ui_response", id, ...(value === undefined ? { cancelled: true } : { value }) }),
 				() => this.process.write({ type: "extension_ui_response", id, cancelled: true }),
 			);
+			return;
+		}
+		// §6. A child has no screen of its own, so its parent shows this for it.
+		if (method === "notify" && typeof message.message === "string" && message.message.startsWith(IDENTITY_WARNING_PREFIX)) {
+			this.hooks.onIdentityWarning?.(message.message);
 			return;
 		}
 		const envelope = method === "input" ? decodeAsk(message.title) : null;

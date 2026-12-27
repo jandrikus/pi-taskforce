@@ -129,23 +129,13 @@ export class Naming {
 	/**
 	 * Pi writes the skills section only next to a tool called `read` or `bash`,
 	 * and names that tool in it. With `Read`, or a GPT that reads through its
-	 * shell, it is ours to keep.
+	 * shell, it is ours to write; `null` leaves it to pi.
 	 */
-	withSkills(systemPrompt: string, skills: readonly Skill[] | undefined): string {
+	skillsSection(skills: readonly Skill[]): string | null {
 		const read = this.current.has("read") && this.name("read") !== NAMES.read.gpt ? this.name("read") : this.name("bash");
-		if (read === "read" || read === "bash") return systemPrompt;
-		const hint = `Use the ${read} tool to load a skill's file`;
-		if (systemPrompt.includes("\n<skills>\n")) {
-			return systemPrompt.replace("Use bash to load a skill's file", () => hint);
-		}
-		const list = formatSkillsForPrompt([...(skills ?? [])]).trim();
-		if (!list) return systemPrompt;
-		const section = `<skills>\n${list.replace("Use the read tool to load a skill's file", () => hint)}\n</skills>`;
-		// Where pi puts it: ahead of the sections that say which model and folder this is.
-		const next = systemPrompt.search(/\n<(model|cwd)>\n/);
-		if (next === -1) return `${systemPrompt}\n\n${section}`;
-		const head = systemPrompt.slice(0, next).replace(/\n+$/, "");
-		return `${head}\n\n${section}\n${systemPrompt.slice(next)}`;
+		if (read === "read" || read === "bash") return null;
+		const list = formatSkillsForPrompt([...skills]).trim();
+		return list.replace("Use the read tool to load a skill's file", () => `Use the ${read} tool to load a skill's file`) || null;
 	}
 
 	/** Another extension's own `read`, `edit` or `write` is not ours to rename. */

@@ -17,6 +17,7 @@ import { assertBaselineTools, baselineExtensions, skillFlags } from "./baseline.
 import type { AgentDefinition, ThinkingLevel } from "./definitions.js";
 import { renderGoal, renderTask } from "./definitions.js";
 import { buildChildEnv, ENV, type FeatureSwitches, readToolAllowlist, withoutTaskforceEnv } from "./env.js";
+import { ENV_IDENTITY, ENV_IDENTITY_FILE, ownsProfileIdentity } from "./identity.js";
 import { type ChildActivity, ChildRun, type PendingAsk, type RunOutcome, type UsageReading } from "./child.js";
 import { chooseLaunchModel, type ModelChoice, type ModelLookup, type ParentModel } from "./models.js";
 import type { AgentId, AgentRecord } from "./records.js";
@@ -98,6 +99,8 @@ export interface SupervisorHooks {
 	/** A question arrived from a child and has to be routed (§13). */
 	onAsk(agentId: AgentId, pending: PendingAsk): void;
 	onConsult?(worker: AgentId, question: string): Promise<string>;
+	/** A child, or one below it, could not apply its identity (§6). */
+	onIdentityWarning?(message: string): void;
 	/** The run ended. */
 	onRunEnd(agentId: AgentId, outcome: RunOutcome): void;
 	/** Something changed, so the widgets can redraw (§14). */
@@ -226,6 +229,7 @@ export class Supervisor {
 			onSessionFile: (path) => this.hooks.recordSessionFile(child.uuid, path),
 			onAsk: (pending) => this.hooks.onAsk(child.uuid, pending),
 			onConsult: (q) => this.hooks.onConsult?.(child.uuid, q),
+			onIdentityWarning: (message) => this.hooks.onIdentityWarning?.(message),
 			onEnd: (outcome) => {
 				this.hooks.recordFailed(child.uuid, outcome.failed);
 				this.hooks.onRunEnd(child.uuid, outcome);
@@ -297,6 +301,7 @@ export class Supervisor {
 			onSessionFile: (path) => this.hooks.recordSessionFile(record.uuid, path),
 			onAsk: (pending) => this.hooks.onAsk(record.uuid, pending),
 			onConsult: (q) => this.hooks.onConsult?.(record.uuid, q),
+			onIdentityWarning: (message) => this.hooks.onIdentityWarning?.(message),
 			onEnd: (outcome) => {
 				this.hooks.recordFailed(record.uuid, outcome.failed);
 				this.hooks.onRunEnd(record.uuid, outcome);
@@ -505,7 +510,12 @@ export class Supervisor {
 			}),
 		};
 		if (child.advisor) env[CONSULT_ENV] = "1";
-		if (definition.identity) env[ENV_IDENTITY] = definition.identity;
+		// §8. A forked child keeps the opening its parent's prompt has; its own
+		// identity is in its task.
+		const identity = request.controls.fork ? process.env[ENV_IDENTITY] : definition.identity;
+		if (identity !== undefined && identity !== null) env[ENV_IDENTITY] = identity;
+		// A child was given the profile by its root. A root passes on only its own.
+		if (this.context.self.parentUuid === null && !ownsProfileIdentity()) delete env[ENV_IDENTITY_FILE];
 		if (!definition.piDocs) env[ENV_NO_PI_DOCS] = "1";
 		// §16, §8. A forked child's prompt is its parent's, verbatim, so the parent
 		// hands over the exact text and the exact registration decisions rather than
@@ -621,10 +631,7 @@ export class Supervisor {
 	}
 }
 
-const ENV_IDENTITY = "PI_TASKFORCE_IDENTITY";
-const ENV_NO_PI_DOCS = "PI_TASKFORCE_NO_PI_DOCS";
-
-export { ENV_IDENTITY, ENV_NO_PI_DOCS };
+export const ENV_NO_PI_DOCS = "PI_TASKFORCE_NO_PI_DOCS";
 
 /**
  * The extension flags this process was itself started with, so a forked child

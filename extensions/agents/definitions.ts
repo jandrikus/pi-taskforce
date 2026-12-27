@@ -42,6 +42,7 @@ export interface AgentDefinition {
 	tools: string[];
 	model: string | null;
 	extensions: string[];
+	/** Replaces pi's opening; empty removes it, `null` leaves the choice to the profile. */
 	identity: string | null;
 	appendSystemPrompt: string | null;
 	includeParentAppendSystemPrompt: boolean;
@@ -245,7 +246,8 @@ export function parseDefinition(
 		tools: strList(doc.tools),
 		model: str(doc.model),
 		extensions: strList(doc.extensions),
-		identity: str(doc.identity),
+		// An empty identity is a choice too: it removes pi's opening (§6).
+		identity: typeof doc.identity === "string" ? doc.identity.trim() : null,
 		appendSystemPrompt: str(doc.appendSystemPrompt),
 		includeParentAppendSystemPrompt:
 			doc.includeParentAppendSystemPrompt === undefined

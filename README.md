@@ -132,11 +132,25 @@ thinking: medium                  # empty runs at the parent's current level
 silenceTimeoutMs: 600000
 timeoutMs: 0                      # 0 means no wall-clock limit
 extensions: []                    # extra extensions for the child; pi-taskforce is always loaded
-identity: ""                      # replaces pi's opening identity paragraph
+identity: You are a scout.        # replaces pi's opening identity paragraph; "" removes it, absent uses the profile's
 appendSystemPrompt: ""
 includeParentAppendSystemPrompt: true
 piDocs: false
 ```
+
+### Identity
+
+`identity` replaces pi's own opening paragraph in a non-forked child.
+An empty `identity` removes that paragraph.
+Without `identity`, the child uses the file that `HK_IDENTITY_FILE` names, if HarnessKit's extension applies that file in the root session. A plain `pi` started from a shell of such a session does not pass it on.
+`HK_IDENTITY_FILE` must be an absolute path to a UTF-8 file, and nested subagents inherit it. An empty file removes the paragraph.
+With neither, pi's opening stays.
+A forked child keeps its parent's opening and receives its `identity` in its task.
+
+Only pi's exact opening is replaced.
+pi's other sections, and those of other extensions, stay as they are.
+A `SYSTEM.md`, an unknown opening, or a prompt that another extension replaced afterwards stays unchanged, and a warning in the root session names the subagent type. Without a UI, the warning goes to stderr.
+In a root session, the extension does not change the opening.
 
 ### Models and prompts
 

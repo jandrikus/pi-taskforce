@@ -2,8 +2,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
-import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { createAssistantMessageEventStream, getCurrentSystemMessage, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach } from "vitest";
 
 import { ENV } from "../../extensions/agents/env.js";
@@ -20,8 +20,18 @@ export const GPT_JSON = modelOf("openai/gpt-6.3-astra");
 export const DEEPSEEK = modelOf("deepseek-v4-pro");
 export const OTHER = modelOf("mimo-v2.5-pro");
 
+/** Pi's own codemode, with one tool that only its scripts can call. */
+export const codemode = (pi: any): void => {
+	createCodemodeExtension()(pi);
+	pi.registerTool({
+		name: "script_only", label: "Script only", description: "Reached from scripts", exposure: "codemode",
+		parameters: { type: "object", properties: {} }, execute: async () => ({ content: [], details: {} }),
+	});
+};
+
 export type Call = { name: string; arguments: Record<string, unknown> };
-export type Seen = { system: string; tools: string[]; schemas: Record<string, any> };
+/** `prompt` is the system prompt as a provider without mid-conversation updates gets it. */
+export type Seen = { system: string; prompt: string; sections: Record<string, string | null>; tools: string[]; schemas: Record<string, any> };
 
 export let root: string;
 const open: any[] = [];
@@ -36,7 +46,7 @@ afterEach(async () => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-export async function start(model: any, options: { naming?: string; bindings?: object; sm?: SessionManager; session?: object; skill?: boolean } = {}) {
+export async function start(model: any, options: { naming?: string; bindings?: object; sm?: SessionManager; session?: object; skill?: boolean; before?: any[]; after?: any[] } = {}) {
 	if (options.naming) writeFileSync(process.env[ENV.config]!, JSON.stringify({ tools: { naming: options.naming } }));
 	const settingsManager = SettingsManager.inMemory();
 	const sessionManager = options.sm ?? SessionManager.inMemory(root);
@@ -44,7 +54,7 @@ export async function start(model: any, options: { naming?: string; bindings?: o
 	const loader = new DefaultResourceLoader({
 		cwd: root, agentDir: join(root, "agent"), settingsManager,
 		noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
-		extensionFactories: [taskforce],
+		extensionFactories: [...(options.before ?? []), taskforce, ...(options.after ?? [])],
 		...(options.skill ? { skillsOverride: () => ({ skills: [skill], diagnostics: [] }) } : {}),
 	} as any);
 	await loader.reload();
@@ -59,6 +69,8 @@ export async function start(model: any, options: { naming?: string; bindings?: o
 	(session as any).agent.streamFunction = (current: any, context: any) => {
 		const tools = getCurrentTools(context.messages);
 		seen.push({
+			prompt: getCurrentSystemPrompt(context.messages) ?? "",
+			sections: getCurrentSystemMessage(context.messages)?.sections ?? {},
 			system: JSON.stringify(context.messages.filter((m: any) => m.role === "system").map((m: any) => [m.content, m.sections])).replaceAll("\\n", "\n"),
 			tools: tools.map((tool) => tool.name),
 			schemas: Object.fromEntries(tools.map((tool) => [tool.name, tool.parameters])),

@@ -13,6 +13,11 @@ function run() {
 			process.stdout.write(`${line}\n`);
 		}
 	}
+	if (script === "identity-warning") {
+		for (const message of ["pi-taskforce: identity: not applied", "something else"]) {
+			emit({ type: "extension_ui_request", id: "n1", method: "notify", message, notifyType: "warning" });
+		}
+	}
 	if (script === "stream") {
 		emit({ type: "message_start", message: { role: "assistant", content: [] } });
 		emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hel" } });
