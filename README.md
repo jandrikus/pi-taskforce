@@ -148,7 +148,8 @@ With neither, pi's opening stays.
 A forked child keeps its parent's opening and receives its `identity` in its task.
 
 Only pi's exact opening is replaced.
-A `SYSTEM.md` or an unknown opening stays unchanged, and a warning in the root session names the subagent type. Without a UI, the warning goes to stderr.
+pi's other sections, and those of other extensions, stay as they are.
+A `SYSTEM.md`, an unknown opening, or a prompt that another extension replaced afterwards stays unchanged, and a warning in the root session names the subagent type. Without a UI, the warning goes to stderr.
 In a root session, the extension does not change the opening.
 
 ### Models and prompts

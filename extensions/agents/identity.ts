@@ -6,6 +6,10 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
+import type { ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
+
+type AgentMessage = ContextWithSystemEvent["messages"][number];
+
 /** The agent's own `identity`. Set but empty removes pi's opening. */
 export const ENV_IDENTITY = "PI_TASKFORCE_IDENTITY";
 /** HarnessKit's profile identity, an absolute file path that every descendant inherits. */
@@ -55,11 +59,24 @@ export function chooseIdentity(source: NodeJS.ProcessEnv = process.env): Identit
 	}
 }
 
-/** Replaces pi's own opening and nothing else. Returns `null` when the prompt does not start with it. */
-export function replaceOpening(systemPrompt: string, identity: string, customPrompt?: string): string | null {
-	if (customPrompt) return null;
-	if (systemPrompt === NATIVE_OPENING) return identity;
-	if (!systemPrompt.startsWith(`${NATIVE_OPENING}\n\n`)) return null;
-	const rest = systemPrompt.slice(NATIVE_OPENING.length + 2);
+/**
+ * Replaces pi's own opening in the messages of one request, and touches nothing
+ * else in them. pi records its own opening, so this runs for every request.
+ */
+export function replaceOpening(messages: readonly AgentMessage[], identity: string): AgentMessage[] {
+	return messages.map((message, index) => {
+		if (message.role !== "system" || message.sections?.preamble !== NATIVE_OPENING) return message;
+		const { preamble: _, ...rest } = message.sections;
+		if (identity) return { ...message, sections: { ...message.sections, preamble: identity } };
+		// A later message only says what changed, so there a removal has to be said.
+		return { ...message, sections: index === 0 ? rest : { preamble: null, ...rest } };
+	});
+}
+
+/** The same in a prompt that is one text. `null` when it does not start with pi's opening. */
+export function replaceOpeningText(prompt: string, identity: string): string | null {
+	if (prompt === NATIVE_OPENING) return identity;
+	if (!prompt.startsWith(`${NATIVE_OPENING}\n\n`)) return null;
+	const rest = prompt.slice(NATIVE_OPENING.length + 2);
 	return identity ? `${identity}\n\n${rest}` : rest;
 }

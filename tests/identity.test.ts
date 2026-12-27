@@ -5,14 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { parseDefinition } from "../extensions/agents/definitions.js";
-import { chooseIdentity, ENV_IDENTITY, ENV_IDENTITY_FILE, IDENTITY_WARNING_PREFIX, NATIVE_OPENING, PROFILE_MARKER, replaceOpening } from "../extensions/agents/identity.js";
+import { chooseIdentity, ENV_IDENTITY, ENV_IDENTITY_FILE, IDENTITY_WARNING_PREFIX, NATIVE_OPENING, PROFILE_MARKER, replaceOpening, replaceOpeningText } from "../extensions/agents/identity.js";
+import { ENV } from "../extensions/agents/env.js";
 import type { AgentRecord } from "../extensions/agents/records.js";
 import { Supervisor } from "../extensions/agents/supervisor.js";
-import { start, CLAUDE } from "./setup/session.js";
+import { CLAUDE, codemode, OTHER, start } from "./setup/session.js";
 
 const extension = fileURLToPath(new URL("../extensions/index.ts", import.meta.url));
 const probe = fileURLToPath(new URL("./fixtures/ask-probe.ts", import.meta.url));
@@ -63,19 +65,31 @@ function supervisor(onIdentityWarning: (message: string) => void = () => {}, par
 }
 
 describe("replacing the opening", () => {
-	it("replaces or removes pi's opening and keeps every byte after it", () => {
-		const rest = "<tools>\n- read\n</tools>\n\n<cwd>\n/work\n</cwd>\n";
-		expect(replaceOpening(`${NATIVE_OPENING}\n\n${rest}`, "Me.")).toBe(`Me.\n\n${rest}`);
-		expect(replaceOpening(`${NATIVE_OPENING}\n\n${rest}`, "")).toBe(rest);
-		expect(replaceOpening(NATIVE_OPENING, "Me.")).toBe("Me.");
+	const system = (sections: Record<string, string | null>, extra = {}) => ({ role: "system", content: "", timestamp: 1, sections, ...extra }) as any;
+
+	it("changes the preamble of pi's own messages, and copies them", () => {
+		const user = { role: "user", content: "Go.", timestamp: 2 } as any;
+		const head = system({ preamble: NATIVE_OPENING, tools: "<tools>\n</tools>" }, { toolsAdded: [{ name: "read" }] });
+		const later = system({ preamble: NATIVE_OPENING, cwd: "<cwd>\n/b\n</cwd>" });
+		const messages = [head, user, later];
+		const before = structuredClone(messages);
+		expect(replaceOpening(messages, "Me.")).toEqual([
+			{ ...head, sections: { ...head.sections, preamble: "Me." } }, user, { ...later, sections: { ...later.sections, preamble: "Me." } },
+		]);
+		const removed = replaceOpening(messages, "");
+		expect(removed[0]).toEqual({ ...head, sections: { tools: "<tools>\n</tools>" } });
+		expect(removed[2]).toEqual({ ...later, sections: { ...later.sections, preamble: null } });
+		expect(messages).toEqual(before);
 	});
 
 	it("leaves every other opening alone", () => {
-		expect(replaceOpening("You are somebody else.\n\nRules", "Me.")).toBeNull();
-		expect(replaceOpening(`${NATIVE_OPENING} And more.\n\nRules`, "Me.")).toBeNull();
-		expect(replaceOpening(`Preface\n\n${NATIVE_OPENING}\n\nRules`, "Me.")).toBeNull();
-		const custom = `${NATIVE_OPENING}\n\nMy own SYSTEM.md`;
-		expect(replaceOpening(custom, "Me.", custom)).toBeNull();
+		for (const preamble of ["You are somebody else.", `${NATIVE_OPENING} And more.`, `Preface\n\n${NATIVE_OPENING}`]) {
+			const messages = [system({ preamble })];
+			expect(replaceOpening(messages, "Me.")).toEqual(messages);
+			expect(replaceOpeningText(`${preamble}\n\nRules`, "Me.")).toBeNull();
+		}
+		expect(replaceOpeningText(`${NATIVE_OPENING}\n\nRules`, "Me.")).toBe("Me.\n\nRules");
+		expect(replaceOpeningText(`${NATIVE_OPENING}\n\nRules`, "")).toBe("Rules");
 	});
 });
 
@@ -144,8 +158,8 @@ it("leaves a root session's opening to its launcher", async () => {
 	vi.stubEnv(ENV_IDENTITY_FILE, profile);
 	const { run, seen } = await start(CLAUDE);
 	await run();
-	expect(seen[0]!.system).toContain(NATIVE_OPENING);
-	expect(seen[0]!.system).not.toContain("You are the profile.");
+	expect(seen[0]!.prompt).toContain(NATIVE_OPENING);
+	expect(seen[0]!.prompt).not.toContain("You are the profile.");
 });
 
 it("shows a child's warning in the session that has the screen", async () => {
@@ -171,6 +185,58 @@ it("writes a child's warning to stderr without a screen", async () => {
 	expect(written.join("")).not.toContain("something else");
 });
 
+describe("a child's requests", () => {
+	const asChild = (identity?: string) => {
+		vi.stubEnv(ENV.agentId, "child");
+		vi.stubEnv(ENV.parentId, "root");
+		vi.stubEnv(ENV.agentType, "scout");
+		vi.stubEnv(ENV.depth, "2");
+		vi.stubEnv(ENV_IDENTITY, identity);
+	};
+	async function requests(identity: string | undefined, options: any = { after: [codemode] }) {
+		asChild(identity);
+		const started = await start(OTHER, options);
+		started.session.setActiveToolsByName([...started.session.getActiveToolNames(), "codemode"]);
+		await started.run({ name: "bash", arguments: { command: "true" } });
+		return started;
+	}
+
+	it("differ from those without an identity in the preamble alone", async () => {
+		const native = await requests(undefined);
+		expect(native.seen).toHaveLength(2);
+		for (const identity of ["Me.", ""]) {
+			const own = await requests(identity);
+			own.seen.forEach((request, index) => {
+				const { preamble: _, ...sections } = native.seen[index]!.sections;
+				expect(request.sections).toEqual(identity ? { preamble: identity, ...sections } : sections);
+				expect(request.sections.codemode).toContain("script_only");
+				expect(request.tools).toEqual(native.seen[index]!.tools);
+			});
+		}
+	});
+
+	it("leave pi's own opening in the transcript", async () => {
+		const { sessionManager } = await requests("Me.");
+		const recorded = JSON.stringify(sessionManager.getBranch());
+		expect(recorded).toContain(NATIVE_OPENING);
+		expect(recorded).not.toContain("Me.");
+	});
+
+	it("warn when another extension replaced the prompt afterwards, and work when it did before", async () => {
+		const force = (pi: any) => pi.on("before_agent_start", (event: any) => ({ systemPrompt: event.systemPrompt }));
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		const before = await requests("Me.", { before: [force] });
+		const quiet = stderr.mock.calls.flat().join("");
+		const after = await requests("Me.", { after: [force] });
+		const written = stderr.mock.calls.flat().join("");
+		stderr.mockRestore();
+		expect(before.seen[0]!.prompt.startsWith("Me.\n\n<tools>\n")).toBe(true);
+		expect(quiet).not.toContain(IDENTITY_WARNING_PREFIX);
+		expect(after.seen[0]!.prompt.startsWith(NATIVE_OPENING)).toBe(true);
+		expect(written.split("another extension replaced the whole system prompt")).toHaveLength(2);
+	});
+});
+
 describe("a real child process", () => {
 	// The child loads only this extension and the synthetic model, so no HarnessKit extension helps it.
 	async function childPrompt(identity: string, systemMd?: string) {
@@ -194,7 +260,7 @@ describe("a real child process", () => {
 			expect(outcome.failed, outcome.errorOutput ?? outcome.reason ?? "").toBe(false);
 		} finally { sup.cleanUp(); }
 		const request = JSON.parse(readFileSync(log, "utf8").split("\n")[0]!);
-		const prompt = request.messages.find((message: any) => message.role === "system").content as string;
+		const prompt = getCurrentSystemPrompt(request.messages)!;
 		expect(prompt).toContain("APPENDED TEXT");
 		return { prompt, warnings };
 	}

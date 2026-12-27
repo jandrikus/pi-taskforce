@@ -13,7 +13,8 @@
 
 import { fileURLToPath } from "node:url";
 
-import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { type BeforeAgentStartEvent, type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 
 import { AskBroker } from "./ask/broker.js";
@@ -27,8 +28,7 @@ import { StatsFeature } from "./stats/feature.js";
 import { ObserveFeature } from "./observe/feature.js";
 import { CHILD_ENTRY } from "./agents/records.js";
 import { settleWorktree, sweepWorktrees } from "./agents/worktree.js";
-import { chooseIdentity, IDENTITY_WARNING_PREFIX, replaceOpening } from "./agents/identity.js";
-import { ENV_NO_PI_DOCS } from "./agents/supervisor.js";
+import { chooseIdentity, IDENTITY_WARNING_PREFIX, NATIVE_OPENING, replaceOpening, replaceOpeningText } from "./agents/identity.js";
 import { addFileOps } from "./naming/files.js";
 import { canonicalName, canonicalNames, type CanonicalTool, withEveryName } from "./naming/names.js";
 import { Naming } from "./naming/naming.js";
@@ -433,7 +433,15 @@ export default function (pi: ExtensionAPI) {
 	// §6. Read once, so the prompt stays the same for the provider's cache. A root
 	// has none here: its launcher owns its opening.
 	const opening = tf.isRoot ? null : chooseIdentity();
+	/** The options of the current run, which later extensions may still change. */
+	let runOptions: BeforeAgentStartEvent["systemPromptOptions"] | null = null;
+	let identityInText = false;
 	let identityWarned = false;
+	const warnOnce = (ctx: ExtensionContext, problem: string): void => {
+		if (identityWarned) return;
+		identityWarned = true;
+		warnIdentity(ctx, `${IDENTITY_WARNING_PREFIX}subagent \`${tf.self.type}\`: ${problem}`);
+	};
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		ctxRef = ctx;
@@ -456,31 +464,54 @@ export default function (pi: ExtensionAPI) {
 
 		// Capture the effective catalog after Pi discovery and earlier resource filtering.
 		// Passing individual files retains explicit-only skills without activating them.
-		if (event.systemPromptOptions) {
-			tf.supervisor?.updateContext({ skillPaths: (event.systemPromptOptions.skills ?? []).map((skill) => skill.filePath) });
-		}
+		const options = event.systemPromptOptions;
+		tf.supervisor?.updateContext({ skillPaths: options.skills.map((skill) => skill.filePath) });
 
-		let systemPrompt = event.systemPrompt;
-		// §6. A child's identity replaces pi's own opening, and leaves the tool roster
-		// and guidelines pi derives intact.
-		if (opening) {
-			let problem = opening.problem;
-			if (opening.identity !== null) {
-				const replaced = replaceOpening(systemPrompt, opening.identity, event.systemPromptOptions?.customPrompt);
-				if (replaced === null) {
-					problem = "the system prompt does not start with pi's own opening, so it was left unchanged and the identity was not applied. Put needed instructions in appendSystemPrompt.";
-				} else systemPrompt = replaced;
-			}
-			if (problem && !identityWarned) {
-				identityWarned = true;
-				warnIdentity(ctx, `${IDENTITY_WARNING_PREFIX}subagent \`${tf.self.type}\`: ${problem}`);
-			}
-		}
-		if (process.env[ENV_NO_PI_DOCS] === "1") systemPrompt = stripPiDocs(systemPrompt);
-
-		systemPrompt = naming.withSkills(systemPrompt, event.systemPromptOptions?.skills);
+		runOptions = options;
+		identityInText = false;
+		const skills = naming.skillsSection(options.skills);
 		const appended = naming.text(promptPlan.appended);
-		return appended ? { systemPrompt: `${systemPrompt}\n\n${appended}` } : { systemPrompt };
+		// §15. These are sections of pi's prompt. A returned `systemPrompt` would hide
+		// what pi and other extensions, such as codemode, add or change after this.
+		if (options.forceSystemPrompt === undefined) {
+			if (skills) options.sections.skills = skills;
+			if (appended) options.sections.taskforce = appended;
+			return;
+		}
+		// Another extension already made the prompt one text, and pi sends no sections then.
+		let text = options.forceSystemPrompt;
+		if (opening && opening.identity !== null && !options.customPrompt) {
+			const replaced = replaceOpeningText(text, opening.identity);
+			identityInText = replaced !== null;
+			text = replaced ?? text;
+		}
+		if (skills) {
+			const section = `\n<skills>\n${skills}\n</skills>`;
+			const own = /\n<skills>\n[\s\S]*?\n<\/skills>/;
+			text = own.test(text) ? text.replace(own, () => section) : `${text}\n${section}`;
+		}
+		if (appended) text += `\n\n${appended}`;
+		return { systemPrompt: text };
+	});
+
+	// §6. pi records its own opening in the transcript, so a child's identity takes
+	// its place in each request, after pi and every extension built the prompt.
+	pi.on("context_with_system", (event, ctx) => {
+		if (!opening) return;
+		if (opening.identity === null) {
+			if (opening.problem) warnOnce(ctx, opening.problem);
+			return;
+		}
+		if (runOptions?.forceSystemPrompt !== undefined) {
+			// pi sends that text whatever this returns.
+			if (!identityInText) warnOnce(ctx, "another extension replaced the whole system prompt, so the identity was not applied.");
+			return;
+		}
+		if (runOptions?.customPrompt || getCurrentSystemMessage(event.messages)?.sections?.preamble !== NATIVE_OPENING) {
+			warnOnce(ctx, "the system prompt does not start with pi's own opening, so it was left unchanged and the identity was not applied. Put needed instructions in appendSystemPrompt.");
+			return;
+		}
+		return { messages: replaceOpening(event.messages, opening.identity) };
 	});
 
 	// ------------------------------------------------------ when an agent stops
@@ -853,9 +884,4 @@ function buildAppendedPrompt(tf: Taskforce, plan: InheritedPrompt, todoDirectory
 function warnIdentity(ctx: ExtensionContext, message: string): void {
 	if (ctx.hasUI) ctx.ui.notify(message, "warning");
 	else process.stderr.write(`${message}\n`);
-}
-
-/** §6. `piDocs` keeps pi's own documentation block, and defaults to false. */
-function stripPiDocs(systemPrompt: string): string {
-	return systemPrompt.replace(/\n#+ *(About pi|Pi documentation)[\s\S]*?(?=\n#{1,3} |\s*$)/i, "\n");
 }

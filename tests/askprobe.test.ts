@@ -221,7 +221,8 @@ describe("§12 the real extension against a synthetic provider", () => {
 		await turn;
 		await waitFor(() => sm.getBranch().some((entry: any) => entry.customType === "pi-taskforce-ask-answer"));
 		await waitFor(() => sm.getBranch().some((entry: any) => entry.customType === "pi-taskforce-ask-done"));
-		expect(state.requests[0].roles).toEqual(["system", "user", "assistant", "user"]);
+		// The seeded transcript has no system message, so pi records the prompt with this run.
+		expect(state.requests[0].roles).toEqual(["user", "assistant", "system", "user"]);
 		const canonical = sm.getBranch().find((entry: any) => entry.customType === "pi-taskforce-ask-answer") as any;
 		expect(JSON.stringify(canonical.content)).toMatch(/Android/);
 		expect(JSON.stringify(canonical.content)).not.toMatch(/iOS/);

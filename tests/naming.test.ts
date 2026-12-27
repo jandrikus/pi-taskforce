@@ -164,7 +164,7 @@ describe("§15 the file tools of GPT", () => {
 			const again = await start(model, { naming: "pi", sm: first.sessionManager });
 			await again.run();
 			expect([...again.seen[0]!.tools].sort()).toEqual([...plain.seen[0]!.tools].sort());
-			expect(again.seen[0]!.system).not.toMatch(/apply_patch|exec_command|AskUserQuestion/);
+			expect(again.seen[0]!.prompt).not.toMatch(/apply_patch|exec_command|AskUserQuestion/);
 		}
 	});
 
