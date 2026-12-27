@@ -11,6 +11,19 @@ export const ENV_IDENTITY = "PI_TASKFORCE_IDENTITY";
 /** HarnessKit's profile identity, an absolute file path that every descendant inherits. */
 export const ENV_IDENTITY_FILE = "HK_IDENTITY_FILE";
 
+/**
+ * HarnessKit's extension keeps the file it applies to this process under this
+ * key. A pi started from a shell inherits the variable but not this, and it does
+ * not have the profile's opening itself.
+ */
+export const PROFILE_MARKER = Symbol.for("harnesskit.identity-file");
+
+/** Whether this root session runs under the profile that `HK_IDENTITY_FILE` belongs to. */
+export function ownsProfileIdentity(source: NodeJS.ProcessEnv = process.env): boolean {
+	const file = source[ENV_IDENTITY_FILE];
+	return file !== undefined && (globalThis as Record<symbol, unknown>)[PROFILE_MARKER] === file;
+}
+
 /** Starts every identity warning, so that a parent can recognize one and pass it on. */
 export const IDENTITY_WARNING_PREFIX = "pi-taskforce: identity: ";
 

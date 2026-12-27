@@ -17,7 +17,7 @@ import { assertBaselineTools, baselineExtensions, skillFlags } from "./baseline.
 import type { AgentDefinition, ThinkingLevel } from "./definitions.js";
 import { renderGoal, renderTask } from "./definitions.js";
 import { buildChildEnv, ENV, type FeatureSwitches, readToolAllowlist, withoutTaskforceEnv } from "./env.js";
-import { ENV_IDENTITY } from "./identity.js";
+import { ENV_IDENTITY, ENV_IDENTITY_FILE, ownsProfileIdentity } from "./identity.js";
 import { type ChildActivity, ChildRun, type PendingAsk, type RunOutcome, type UsageReading } from "./child.js";
 import { chooseLaunchModel, type ModelChoice, type ModelLookup, type ParentModel } from "./models.js";
 import type { AgentId, AgentRecord } from "./records.js";
@@ -514,6 +514,8 @@ export class Supervisor {
 		// identity is in its task.
 		const identity = request.controls.fork ? process.env[ENV_IDENTITY] : definition.identity;
 		if (identity !== undefined && identity !== null) env[ENV_IDENTITY] = identity;
+		// A child was given the profile by its root. A root passes on only its own.
+		if (this.context.self.parentUuid === null && !ownsProfileIdentity()) delete env[ENV_IDENTITY_FILE];
 		if (!definition.piDocs) env[ENV_NO_PI_DOCS] = "1";
 		// §16, §8. A forked child's prompt is its parent's, verbatim, so the parent
 		// hands over the exact text and the exact registration decisions rather than

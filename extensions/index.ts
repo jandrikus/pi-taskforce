@@ -341,7 +341,7 @@ export default function (pi: ExtensionAPI) {
 				onConsult: (worker, question) => orchestration.consult(worker, question),
 				onIdentityWarning: (message) => {
 					try {
-						if (ctxRef?.hasUI) ctxRef.ui.notify(message, "warning");
+						if (ctxRef) warnIdentity(ctxRef, message);
 					} catch {
 						// A replaced session has no screen left to show it on.
 					}
@@ -471,9 +471,9 @@ export default function (pi: ExtensionAPI) {
 					problem = "the system prompt does not start with pi's own opening, so it was left unchanged and the identity was not applied. Put needed instructions in appendSystemPrompt.";
 				} else systemPrompt = replaced;
 			}
-			if (problem && !identityWarned && ctx.hasUI) {
+			if (problem && !identityWarned) {
 				identityWarned = true;
-				ctx.ui.notify(`${IDENTITY_WARNING_PREFIX}subagent \`${tf.self.type}\`: ${problem}`, "warning");
+				warnIdentity(ctx, `${IDENTITY_WARNING_PREFIX}subagent \`${tf.self.type}\`: ${problem}`);
 			}
 		}
 		if (process.env[ENV_NO_PI_DOCS] === "1") systemPrompt = stripPiDocs(systemPrompt);
@@ -847,6 +847,12 @@ function buildAppendedPrompt(tf: Taskforce, plan: InheritedPrompt, todoDirectory
 		);
 	}
 	return blocks.filter((block) => block.length > 0).join("\n\n");
+}
+
+/** §6. `pi -p` and JSON mode have no screen, and their stdout is the result. */
+function warnIdentity(ctx: ExtensionContext, message: string): void {
+	if (ctx.hasUI) ctx.ui.notify(message, "warning");
+	else process.stderr.write(`${message}\n`);
 }
 
 /** §6. `piDocs` keeps pi's own documentation block, and defaults to false. */

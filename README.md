@@ -142,13 +142,13 @@ piDocs: false
 
 `identity` replaces pi's own opening paragraph in a non-forked child.
 An empty `identity` removes that paragraph.
-Without `identity`, the child uses the file that `HK_IDENTITY_FILE` names, if the variable is set.
+Without `identity`, the child uses the file that `HK_IDENTITY_FILE` names, if HarnessKit's extension applies that file in the root session. A plain `pi` started from a shell of such a session does not pass it on.
 `HK_IDENTITY_FILE` must be an absolute path to a UTF-8 file, and nested subagents inherit it. An empty file removes the paragraph.
 With neither, pi's opening stays.
 A forked child keeps its parent's opening and receives its `identity` in its task.
 
 Only pi's exact opening is replaced.
-A `SYSTEM.md` or an unknown opening stays unchanged, and a warning in the root session names the subagent type.
+A `SYSTEM.md` or an unknown opening stays unchanged, and a warning in the root session names the subagent type. Without a UI, the warning goes to stderr.
 In a root session, the extension does not change the opening.
 
 ### Models and prompts

@@ -9,7 +9,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { parseDefinition } from "../extensions/agents/definitions.js";
-import { chooseIdentity, ENV_IDENTITY, ENV_IDENTITY_FILE, IDENTITY_WARNING_PREFIX, NATIVE_OPENING, replaceOpening } from "../extensions/agents/identity.js";
+import { chooseIdentity, ENV_IDENTITY, ENV_IDENTITY_FILE, IDENTITY_WARNING_PREFIX, NATIVE_OPENING, PROFILE_MARKER, replaceOpening } from "../extensions/agents/identity.js";
 import type { AgentRecord } from "../extensions/agents/records.js";
 import { Supervisor } from "../extensions/agents/supervisor.js";
 import { start, CLAUDE } from "./setup/session.js";
@@ -26,18 +26,25 @@ beforeEach(() => {
 	writeFileSync(profile, "\nYou are the profile.\n\nSecond paragraph.\n");
 });
 afterEach(() => {
+	delete (globalThis as any)[PROFILE_MARKER];
 	process.argv[1] = entry;
 	vi.unstubAllEnvs();
 	rmSync(dir, { recursive: true, force: true });
 });
 
+/** What hk-pi and its extension do in a root. */
+const useProfile = (file: string) => {
+	vi.stubEnv(ENV_IDENTITY_FILE, file);
+	(globalThis as any)[PROFILE_MARKER] = file;
+};
+
 const definitionWith = (identity: string) =>
 	parseDefinition(`name: scout\nlabel: Scout\nappendSystemPrompt: APPENDED TEXT\n${identity}`, "/scout.yml", "user");
 
-function supervisor(onIdentityWarning: (message: string) => void = () => {}) {
+function supervisor(onIdentityWarning: (message: string) => void = () => {}, parentUuid: string | null = null) {
 	const parent = SessionManager.create(dir, join(dir, "sessions"), { id: "parent" });
 	const self: AgentRecord = {
-		uuid: "parent", parentUuid: null, type: null, failed: false, sessionFile: parent.getSessionFile()!,
+		uuid: "parent", parentUuid, type: null, failed: false, sessionFile: parent.getSessionFile()!,
 		spawnedAt: 0, depth: 1, forked: false,
 	};
 	return {
@@ -99,8 +106,8 @@ describe("choosing the identity", () => {
 });
 
 describe("what a launch passes down", () => {
-	const launch = (identity: string, fork = false) => {
-		const { supervisor: sup, child } = supervisor();
+	const launch = (identity: string, fork = false, parentUuid: string | null = "root") => {
+		const { supervisor: sup, child } = supervisor(undefined, parentUuid);
 		try {
 			return (sup as any).buildLaunchSpec(definitionWith(identity), { controls: { fork } }, child, "task").env as NodeJS.ProcessEnv;
 		} finally { sup.cleanUp(); }
@@ -112,6 +119,17 @@ describe("what a launch passes down", () => {
 		expect(launch("")).not.toHaveProperty(ENV_IDENTITY);
 		expect(launch("")[ENV_IDENTITY_FILE]).toBe(profile);
 		expect(launch('identity: ""')[ENV_IDENTITY]).toBe("");
+	});
+
+	it("passes a root's profile on only when that root has it", () => {
+		// A plain pi started from a shell of an hk-pi session.
+		vi.stubEnv(ENV_IDENTITY_FILE, profile);
+		expect(launch("", false, null)).not.toHaveProperty(ENV_IDENTITY_FILE);
+		expect(launch("", true, null)).not.toHaveProperty(ENV_IDENTITY_FILE);
+		useProfile(profile);
+		expect(launch("", false, null)[ENV_IDENTITY_FILE]).toBe(profile);
+		vi.stubEnv(ENV_IDENTITY_FILE, "/another/identity.md");
+		expect(launch("", false, null)).not.toHaveProperty(ENV_IDENTITY_FILE);
 	});
 
 	it("gives a fork the opening of its parent", () => {
@@ -139,6 +157,18 @@ it("shows a child's warning in the session that has the screen", async () => {
 	await run({ name: "Agent", arguments: { description: "look", prompt: "Look around", subagent_type: "general" } });
 	expect(notify).toHaveBeenCalledWith(`${IDENTITY_WARNING_PREFIX}not applied`, "warning");
 	expect(notify).not.toHaveBeenCalledWith("something else", expect.anything());
+});
+
+it("writes a child's warning to stderr without a screen", async () => {
+	vi.stubEnv("FAKE_PI_SCRIPT", "identity-warning");
+	process.argv[1] = fileURLToPath(new URL("./fixtures/fake-pi.mjs", import.meta.url));
+	const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+	const { run } = await start(CLAUDE, { bindings: { mode: "print" } });
+	await run({ name: "Agent", arguments: { description: "look", prompt: "Look around", subagent_type: "general" } });
+	const written = stderr.mock.calls.map(([text]) => text);
+	stderr.mockRestore();
+	expect(written).toContain(`${IDENTITY_WARNING_PREFIX}not applied\n`);
+	expect(written.join("")).not.toContain("something else");
 });
 
 describe("a real child process", () => {
@@ -174,7 +204,7 @@ describe("a real child process", () => {
 		["its own empty identity", 'identity: ""', /^<tools>\n/],
 		["the profile's identity", "", /^You are the profile\.\n\nSecond paragraph\.\n\n<tools>\n/],
 	])("opens with %s and keeps the other sections", async (_name, identity, opening) => {
-		vi.stubEnv(ENV_IDENTITY_FILE, profile);
+		useProfile(profile);
 		const { prompt, warnings } = await childPrompt(identity);
 		expect(prompt).toMatch(opening);
 		expect(prompt).not.toContain(NATIVE_OPENING);
@@ -183,6 +213,8 @@ describe("a real child process", () => {
 	}, 30_000);
 
 	it("keeps pi's opening without any identity", async () => {
+		// Inherited from a shell, and not this root's own.
+		vi.stubEnv(ENV_IDENTITY_FILE, profile);
 		const { prompt, warnings } = await childPrompt("");
 		expect(prompt.startsWith(`${NATIVE_OPENING}\n\n<tools>\n`)).toBe(true);
 		expect(warnings).toEqual([]);
@@ -196,7 +228,7 @@ describe("a real child process", () => {
 	}, 30_000);
 
 	it("tells the parent about an unreadable profile", async () => {
-		vi.stubEnv(ENV_IDENTITY_FILE, join(dir, "missing.md"));
+		useProfile(join(dir, "missing.md"));
 		const { prompt, warnings } = await childPrompt("");
 		expect(prompt.startsWith(NATIVE_OPENING)).toBe(true);
 		expect(warnings).toEqual([expect.stringContaining("missing.md")]);
