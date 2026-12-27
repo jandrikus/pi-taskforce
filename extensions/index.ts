@@ -27,7 +27,8 @@ import { StatsFeature } from "./stats/feature.js";
 import { ObserveFeature } from "./observe/feature.js";
 import { CHILD_ENTRY } from "./agents/records.js";
 import { settleWorktree, sweepWorktrees } from "./agents/worktree.js";
-import { ENV_IDENTITY, ENV_NO_PI_DOCS } from "./agents/supervisor.js";
+import { chooseIdentity, IDENTITY_WARNING_PREFIX, replaceOpening } from "./agents/identity.js";
+import { ENV_NO_PI_DOCS } from "./agents/supervisor.js";
 import { addFileOps } from "./naming/files.js";
 import { canonicalName, canonicalNames, type CanonicalTool, withEveryName } from "./naming/names.js";
 import { Naming } from "./naming/naming.js";
@@ -338,6 +339,13 @@ export default function (pi: ExtensionAPI) {
 				recordSessionFile: (agentId, path) => tf.children.update(agentId, { sessionFile: path }),
 				recordFailed: (agentId, failed) => tf.children.update(agentId, { failed }),
 				onConsult: (worker, question) => orchestration.consult(worker, question),
+				onIdentityWarning: (message) => {
+					try {
+						if (ctxRef?.hasUI) ctxRef.ui.notify(message, "warning");
+					} catch {
+						// A replaced session has no screen left to show it on.
+					}
+				},
 				onAsk: (agentId, pending) => broker.onChildAsk(agentId, pending),
 				onRunEnd: (agentId) => {
 					// A stopped child's question cannot be answered any more.
@@ -422,6 +430,11 @@ export default function (pi: ExtensionAPI) {
 
 	// -------------------------------------------------------- system prompt
 
+	// §6. Read once, so the prompt stays the same for the provider's cache. A root
+	// has none here: its launcher owns its opening.
+	const opening = tf.isRoot ? null : chooseIdentity();
+	let identityWarned = false;
+
 	pi.on("before_agent_start", async (event, ctx) => {
 		ctxRef = ctx;
 		broker.useContext(ctx);
@@ -448,10 +461,21 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		let systemPrompt = event.systemPrompt;
-		// §6. `identity` replaces pi's opening identity paragraph in the child, and
-		// leaves the tool roster and guidelines pi derives intact.
-		const identity = process.env[ENV_IDENTITY];
-		if (identity) systemPrompt = `${identity}\n\n${stripLeadingParagraph(systemPrompt)}`;
+		// §6. A child's identity replaces pi's own opening, and leaves the tool roster
+		// and guidelines pi derives intact.
+		if (opening) {
+			let problem = opening.problem;
+			if (opening.identity !== null) {
+				const replaced = replaceOpening(systemPrompt, opening.identity, event.systemPromptOptions?.customPrompt);
+				if (replaced === null) {
+					problem = "the system prompt does not start with pi's own opening, so it was left unchanged and the identity was not applied. Put needed instructions in appendSystemPrompt.";
+				} else systemPrompt = replaced;
+			}
+			if (problem && !identityWarned && ctx.hasUI) {
+				identityWarned = true;
+				ctx.ui.notify(`${IDENTITY_WARNING_PREFIX}subagent \`${tf.self.type}\`: ${problem}`, "warning");
+			}
+		}
 		if (process.env[ENV_NO_PI_DOCS] === "1") systemPrompt = stripPiDocs(systemPrompt);
 
 		systemPrompt = naming.withSkills(systemPrompt, event.systemPromptOptions?.skills);
@@ -823,12 +847,6 @@ function buildAppendedPrompt(tf: Taskforce, plan: InheritedPrompt, todoDirectory
 		);
 	}
 	return blocks.filter((block) => block.length > 0).join("\n\n");
-}
-
-/** §6. `identity` replaces pi's opening identity paragraph and nothing else. */
-function stripLeadingParagraph(systemPrompt: string): string {
-	const index = systemPrompt.indexOf("\n\n");
-	return index === -1 ? systemPrompt : systemPrompt.slice(index + 2);
 }
 
 /** §6. `piDocs` keeps pi's own documentation block, and defaults to false. */
